@@ -1,3 +1,5 @@
+# python3 -u ipgmres_time.py
+
 from __future__ import print_function
 from fenics import *
 import numpy as np
@@ -37,13 +39,13 @@ tim = Timer()
 # tim.tok()
 
 def d(y,c_NL=1/3):
-    return 0.0#-y + c_NL*y**3
+    return -y + c_NL*y**3
 
 def d_prime(y,c_NL=1/3):
-    return 0.0#-1 + 3*c_NL*y**2
+    return -1 + 3*c_NL*y**2
 
 def d_dblprime(y,c_NL=1/3):
-    return 0.0#3*c_NL*2*y
+    return 3*c_NL*2*y
 
 def obj(x,c,Q,mu,u_a,u_b,A,b,bmerit=0.0):
     m = int(len(x)/2)
@@ -977,12 +979,12 @@ def ipgmres(A, b, A_pde,Q,A1,A2,B1,B2,D_bnds,b_pde,theta_inv,r_P,r_D,r_mu,x_bar,
         # Ax += y @ avs[:col+1, :]
         
         r = b - Ax
-        # r = b - matvec(x)
+        # r2 = b - matvec(x)
         
         # ------------------------------------------------------------------------------
         
         rnorm = np.linalg.norm(r)
-        # print(rnorm)
+        print(rnorm)#, np.linalg.norm(r2))
         if (p_inf < tol_new*pinf0 and d_inf < tol_new*dinf0) or mu < mu0:
             # print('new stopping in iter',iteration+1, col+1)
             break
@@ -1274,30 +1276,110 @@ def gmres(A, b, x0=None, *, rtol=1e-5, atol=0., restart=None, maxiter=None, M=No
     info = 0 if (rnorm <= atol) else maxiter
     return x, info
 
-# def prec_new(b,A1,A2,B1,B2): # sanity check, block triangular preconditioner
-#     # B1 = B1hat
-#     # A2 = A2hat
+def prec_new(b,A1,A2,B1,B2,nt,dim_x,Kmats,D_t,vcyc): # sanity check, block triangular preconditioner
+    # B1 = B1hat
+    # A2 = A2hat
     
-#     m = A1.shape[0]
-#     n = A2.shape[0]
-#     b1 = b[:m]
-#     b2 = b[m:n+m]
-#     b3 = b[n+m:]
-#     # print(np.linalg.inv(A1).shape,np.linalg.inv(A2).shape)
-#     x3 = spla.spsolve(B1@ np.linalg.inv(A1.toarray()) @ B1.T + B2 @ np.linalg.inv(A2.toarray())@B2.T,b3)
+    m = A1.shape[0]
+    n = A2.shape[0]
+    b1 = b[:m]
+    b2 = b[m:n+m]
+    b3 = b[n+m:]
+    # print(np.linalg.inv(A1).shape,np.linalg.inv(A2).shape)
+    x3 = spla.spsolve(B1@ np.linalg.inv(A1.toarray()) @ B1.T + B2 @ np.linalg.inv(A2.toarray())@B2.T,b3)
     
-#     x2 = spla.spsolve(A2,b2 - B2.T @ x3)
-#     x1 = spla.spsolve(A1,b1 - B1.T @ x3)
+    x2 = spla.spsolve(A2,b2 - B2.T @ x3)
+    x1 = spla.spsolve(A1,b1 - B1.T @ x3)
     
-#     return np.concatenate((x1,x2,x3))
+    return np.concatenate((x1,x2,x3))
 
-def prec_new(b,A1,A2,B1,B2):
+def inv_B1(nt,dim_x,Kmats,D_t,onto,vcyc):
+    sol = np.empty((nt,dim_x))
+    onto = onto.reshape(nt,dim_x)
+
+    # sol[0] = spla.spsolve(Kmats[0],onto[0])
+    sol[0] = Kmats[0].solve(onto[0], tol = 0.0, maxiter = vcyc, cycle='V')
+    
+    for i in range(1,nt):
+        # sol[i] = spla.spsolve(Kmats[i],onto[i] + D_t @ sol[i-1])
+        sol[i] = Kmats[i].solve(onto[i] + D_t @ sol[i-1], tol = 0.0, maxiter = vcyc, cycle='V')
+    return sol.flatten()
+
+
+def inv_B1T(nt,dim_x,Kmats,D_t,onto,vcyc):
+    sol = np.empty((nt,dim_x))
+    onto = onto.reshape(nt,dim_x)
+    
+    # sol[nt-1] = spla.spsolve(Kmats[nt-1],onto[nt-1])
+    sol[nt-1] = Kmats[nt-1].solve(onto[nt-1], tol = 0.0, maxiter = vcyc, cycle='V')
+    for i in range(nt-1)[::-1]:
+        # sol[i] = spla.spsolve(Kmats[i],onto[i] + D_t @ sol[i+1])
+        sol[i] = Kmats[i].solve(onto[i] + D_t @ sol[i+1], tol = 0.0, maxiter = vcyc, cycle='V')
+    return sol.flatten()
+
+def chebyshev_semi_iteration_sparse(M, vec_in, Iter, lmax):
+    """
+    Chebyshev Semi-Iteration (sparse version)
+
+    Parameters
+    ----------
+    M : scipy.sparse matrix (CSR/CSC recommended)
+        Sparse square matrix (block diagonal / near diagonal)
+    vec_in : ndarray
+        Right-hand side vector
+    Iter : int
+        Number of iterations
+    lmax : float
+        Estimate of maximum eigenvalue
+
+    Returns
+    -------
+    ndarray
+        Approximate solution
+    """
+
+    # Ensure efficient format
+    if not sp.isspmatrix_csr(M) and not sp.isspmatrix_csc(M):
+        M = M.tocsr()
+
+    ymid = np.zeros_like(vec_in)
+    yold = np.zeros_like(vec_in)
+    omega = 0.0
+
+    lmin = 2.0 - lmax
+    rho = (lmax - lmin) / (lmax + lmin)
+
+    # Extract diagonal efficiently (does NOT densify matrix)
+    Md = M.diagonal()
+    Md = ((lmin + lmax) / 2.0) * Md
+
+    for k in range(1, Iter + 1):
+
+        if k == 2:
+            omega = 1.0 / (1.0 - rho**2 / 2.0)
+        else:
+            omega = 1.0 / (1.0 - (omega * rho**2) / 4.0)
+
+        # Sparse matvec
+        r = vec_in - M.dot(ymid)
+
+        # Elementwise diagonal preconditioner
+        z = r / Md
+
+        ynew = omega * (z + ymid - yold) + yold
+
+        yold = ymid
+        ymid = ynew
+
+    return ymid
+
+def prec_new(b,A1,A2,B1,B2,nt,dim_x,Kmats,D_t,vcyc):
     
     m = A1.shape[0]
     n = A2.shape[0]
     
-    vec = np.ones(m)
-    vec[:-25] =0.0
+    # vec = np.ones(m)
+    # vec[:-25] =0.0
     # matr = sp.csc_matrix((m,m))
     # matr[-36:,-36:] = np.linalg.inv(B1.toarray()[-36:,-36:])
     # np.savetxt('testy.txt',((B1.T)@(B1+m/2*sp.diags(vec))).toarray()[-2*36:,-2*36:], fmt="%.5f")
@@ -1305,35 +1387,35 @@ def prec_new(b,A1,A2,B1,B2):
     # mat = sp.bmat([[(B1+B1.T)@np.linalg.inv(B2.toarray())@A2@np.linalg.inv(B2.toarray())@(B1+B1.T), None, B1.T],
     #                [None,A2, B2.T],
     #                [None, B2,None]]) #+B1-B1.T@ sp.diags(1/np.diag(B2.toarray())) @A2
-    
+    # mat = sp.bmat([[A1, None, B1.T],#+A1@np.linalg.inv(B1.toarray())@B2@np.linalg.inv(A2.toarray())@B2],
+    #                [None,A2, None],
+    #                [B1,B2,None]])
     # x = spla.spsolve(mat,b)
+    
     
     b1 = b[:m]
     b2 = b[m:n+m]
     b3 = b[n+m:]
-    Mtilde = sp.diags(np.diag(A1.toarray())**(1/2)/(np.diag(A2.toarray()**(1/2)))) @ B2
     
-    x2 = spla.spsolve(B2,b3)
-    x3 = spla.spsolve(B2.T,b2 - A2 @ x2)
-    y1 = spla.spsolve(B1+B1.T+Mtilde,b1 - B1.T @ x3)
-    # print(np.linalg.norm(y1))
-    z1 = spla.spsolve(A2,B2 @ y1)
-    x1 = spla.spsolve(B1+B1.T+Mtilde.T,B2@z1)
-    # # x1 = spla.spsolve(A1+B1.T@np.linalg.inv(B2.toarray())@A2@np.linalg.inv(B2.toarray())@B1,b1 - B1.T @ x3)
-    # y1 = spla.spsolve(B1.T,b1 - B1.T @ x3)
-    # z1 = spla.spsolve(A2,B2 @ y1)
-    # x1 = spla.spsolve(B1,B2@z1) + spla.spsolve(A1,b1-B1.T@x3)
-    xx = np.concatenate((x1,x2,x3))
-    # print(np.linalg.norm(y1),np.linalg.norm(z1),np.linalg.norm(x1))
-    # test = np.random.rand(m)
-    # mls = pyamg.smoothed_aggregation_solver(B1.T)
-    # sol = mls.solve(test, tol = 0.0, maxiter = 5, cycle='V')
-    # print(np.linalg.norm(B1.T@sol-test)/np.linalg.norm(test))
-    # print(np.linalg.norm(sol))
-    # print(np.linalg.cond((1e-1*B1.T).toarray()))
-    # print('x',np.linalg.norm(x[:m]),np.linalg.norm(x[m:n+m]),np.linalg.norm(x[n+m:]))
-    # print(np.linalg.norm(x[:m]-x1)/np.linalg.norm(x1))
-
+    # x2 = chebyshev_semi_iteration_sparse(A2,b2,Iter=1,lmax=1)
+    # y = -b3 + B2 @ x2
+    # z = inv_B1(nt,dim_x,Kmats,D_t,b1-y,vcyc)
+    # x3 = inv_B1T(nt,dim_x,Kmats,D_t,y+B1@z,vcyc)
+    # x1 = z + x3
+    # s = spla.spsolve(B2+1e-10*sp.eye(B2.shape[0]),(A1+B1+B1.T)@x3)
+    # x2 = r#-s
+    
+    y1 = inv_B1(nt,dim_x,Kmats,D_t,b3,vcyc)
+    y3 = inv_B1T(nt,dim_x,Kmats,D_t,b1 - A1 @ y1,vcyc)
+    # x2 = spla.spsolve(A2,b2 - B2.T @ y3)
+    
+    x2 = chebyshev_semi_iteration_sparse(A2, b2 - B2.T @ y3, Iter=3, lmax=1)
+    # z1 = inv_B1(nt,dim_x,Kmats,D_t,B2 @ x2,vcyc)
+    # x1 = y1 - z1
+    # z2 = inv_B1T(nt,dim_x,Kmats,D_t,A1 @ z1,vcyc)
+    # x3 = y3 + z2
+    xx = np.concatenate((y1,x2,y3))
+    # print(np.max(spla.eigs(A2)[0]))
     return xx
 
 # def prec_new(b,A1,A2,B1,B2): # -M missing from constr
@@ -1380,8 +1462,8 @@ def _prec_matching(y,n,m,J,Q11,Q22,Thetavec,At):
     x[n:] = spla.spsolve((At + M_hat).T,z)
     # x[n:] = ml.solve(z, tol = 0.0, maxiter = 5, cycle='V')
     
-    x[:m] = y[:m]/M_tilde
-    x[m:n] = y[m:n]/Q22_diag
+    x[:m] = chebyshev_semi_iteration_sparse(Q11,y[:m] - At @ x[n:],Iter=3,lmax=10)
+    x[m:n] = chebyshev_semi_iteration_sparse(Q22+sp.diags(Thetavec),y[m:n] - J @ x[n:],Iter=3,lmax=10)
     return x
 
 def Large_LinOpt(S, dim_x,nt,dt,D_t,Kmats,J,Q11s,Q22,Thetavec):
@@ -1443,34 +1525,46 @@ def _update_SQPt(n,nt,dt,y_,adj_,f_hat_0,y_hat_0,funcspace,y,v,bc,c_NL):
         # update A
         afunc = Function(funcspace)
         afunc.vector()[:] = d_prime(yt_,c_NL)
-        a = inner(grad(y), grad(v))*dx + afunc*y*v*dx + 1/dt*y*v*dx
+        a = dt*(inner(grad(y), grad(v))*dx + afunc*y*v*dx + 1/dt*y*v*dx)
         # D = assemble(a)
         
         # update b
         bfunc = Function(funcspace)
         bfunc.vector()[:] = -d(yt_,c_NL) + d_prime(yt_,c_NL)*yt_
-        f_hat = f_hat_0[j]*v*dx + bfunc*v*dx
+        f_hat = dt*(f_hat_0[j]*v*dx + bfunc*v*dx)
         # bt = assemble(f_hat)
         
         # update Q
         qfunc = Function(funcspace)
         qfunc.vector()[:] = d_dblprime(yt_,c_NL)*adjt
-        fq11 = assemble(y*v*dx + qfunc*y*v*dx)
+        fq11 = assemble((y*v*dx + qfunc*y*v*dx))
             
         # update c
         cfunc = Function(funcspace)
         cfunc.vector()[:] = d_dblprime(yt_,c_NL)*yt_*adjt
-        ct = -assemble(y_hat_0[j]*v*dx + cfunc*v*dx)
+        ct = -assemble((y_hat_0[j]*v*dx + cfunc*v*dx))
         
         # bc.apply(fq11,ct)
         
         # construct
         # bc.apply(D,bt)
         D,bt = assemble_system(a,f_hat,bc)
+        # yh = Function(funcspace)
+        # solve(D, yh.vector(), bt, "lu")
+        # print(j, yh.vector().norm("l2"))
+
+
         mat = as_backend_type(D).mat()
         D = sp.csr_matrix(mat.getValuesCSR()[::-1], shape=mat.size)
         
-        D*=dt
+        # D*=dt
+        
+        # print(D.toarray())
+        # print('/n',j)
+        # print(np.linalg.norm(spla.spsolve(D,np.random.random(n))))
+        # print('smaller cond',np.linalg.cond(D.toarray()))
+        # print('eigs small',np.linalg.eigvals(D.toarray()))
+
         
         As.append(D)
         b[j*n:(j+1)*n] = bt
@@ -1493,9 +1587,9 @@ def _update_SQPt(n,nt,dt,y_,adj_,f_hat_0,y_hat_0,funcspace,y,v,bc,c_NL):
 
 # newton
 
-def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass,Massbc,bc,c_NL,
+def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass,Massbc,Massu,bc,c_NL,
             alphatype='line',tol=1e-6,maxiter=100,solver='exact',itstart=15,fix_tol=1e-8,
-            tol_new=0.0,inner_show=False,outer_show=True,tolmax=None,tol0=None,restart=1000,maxinner=1000):
+            tol_new=0.0,inner_show=False,outer_show=True,tolmax=None,tol0=None,restart=1000,maxinner=1000,vcycl=3):
     n = nt*dim_x*2 #d_fenics.vector().get_local().shape[0]*2
     m = nt*dim_x # n*nt
     print('\n',m,'eq constraints,',n,'variables')
@@ -1549,14 +1643,31 @@ def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass,Massb
         Q22 = sp.kron(sp.diags(weights),Q22t)
         Q = sp.block_diag([Q11,Q22])
         
-        J = -dt*Massbc
+        J = -dt*Massu
         D_t = Massbc
-        At = sp.block_diag(Kmats)
-        At += sp.kron(sp.diags([1],-1,shape=(nt,nt)), -D_t)
-        Jl = sp.kron(sp.diags([1],shape=(nt,nt)), J)
+        # print(np.diag(Massbc.toarray()))
+        # print('eigs mass',np.linalg.eigvals(Massbc.toarray()))
+        At = sp.block_diag(Kmats) + sp.kron(sp.diags([1.0],-1,shape=(nt,nt)), -D_t)
+        Jl = sp.kron(sp.diags([1.0],shape=(nt,nt)), J)
         A = sp.hstack([At,Jl])
+        # print(np.diag(At.toarray()))
         
-        b*=dt
+        # sol = np.zeros((nt,dim_x))
+        # np.random.seed(0)
+        # ran = np.random.random((nt,dim_x))
+        # sol[0] = spla.spsolve(Kmats[0],ran[0])
+        # for i in range(1,nt):
+            # sol[i] = spla.spsolve(Kmats[0],ran[i]) + D_t@sol[i-1]
+        # print('sol',np.linalg.norm(sol))
+        # plt.spy(At,markersize=1)
+        # plt.show()
+        # print('cond large',np.linalg.cond(At.toarray()))
+        # print('eigs large',np.linalg.eigvals(At.toarray().real))
+        # print('eigs large',max(np.linalg.eigvals(At.toarray()))/min(np.linalg.eigvals(At.toarray())))
+        # print(np.linalg.norm(spla.spsolve(At,np.random.random(m))))
+        # break
+        
+        # b*=dt
         c*=dt
         
         if iter == 1:
@@ -1572,8 +1683,19 @@ def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass,Massb
         # Solve the Newton system and calculate residuals
         rhs_bnds = mu*np.concatenate((np.zeros(m), (1/(u - u_a) - 1/(u_b - u))))
         rhs = np.concatenate((-c - A.T @ adj - Q @ x + rhs_bnds, b - A @ x))
-    
+
+        # x2 = (b - A @ x)/np.diag(Jl.toarray())
+        # x3 = (rhs[m:n] - Q22 @ x2)/np.diag(Jl.toarray())
+        # # print(np.linalg.norm(A@x-b),'res')
+        # # print((rhs[m:n])/np.diag(Jl.toarray()))
+        # # print(np.linalg.norm(x3))
+        # inv_B1T(nt,dim_x,Kmats,D_t,rhs[:m] - At.T @ x3)
+        # inv_B1T(nt,dim_x,Kmats,D_t,b)
         # Construct K matrix
+        # np.set_printoptions(precision=10)
+        # test = At @ np.ones(m)
+        # print('spla',spla.spsolve(At,test))
+        # print(inv_B1(nt,dim_x,Kmats,D_t,test))
         
         Thetavec = z_ua/(u - u_a) + z_ub/(u_b - u)
         Theta = sp.diags(Thetavec)
@@ -1624,7 +1746,12 @@ def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass,Massb
             r_mu = np.concatenate((mu - z_ua*(u - u_a),mu - z_ub*(u_b - u)))
             theta_inv = np.concatenate((z_ua/(u - u_a), z_ub/(u_b - u)))
             
-            Pnew = lambda y: prec_new(y,Q11,Q22+Theta,At,Jl)
+            mls = []
+            for k in range(nt):
+                ml = pyamg.smoothed_aggregation_solver(Kmats[k])#+Q11s[k])
+                mls.append(ml)
+            
+            Pnew = lambda y: prec_new(y,Q11,Q22+Theta,At,Jl,nt,dim_x,mls,D_t,vcyc=vcycl)
             P = spla.LinearOperator((3*m,3*m), Pnew)
             
             # D_bnds = sp.block_diag((sp.csc_matrix((m,m)),Theta))
@@ -1670,10 +1797,14 @@ def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass,Massb
                     iters.append(residual)
                     # print('count',residual)
                 
-                Pnew = lambda y: prec_new(y,Q11,Q22+Theta,At,Jl)
+                mls = []
+                for k in range(nt):
+                    ml = pyamg.smoothed_aggregation_solver(Kmats[k])#+Q11s[k])
+                    mls.append(ml)
+                Pnew = lambda y: prec_new(y,Q11,Q22+Theta,At,Jl,nt,dim_x,mls,D_t,vcyc=vcycl)
                 P = spla.LinearOperator((3*m,3*m), Pnew)
                                     
-                D_bnds = sp.block_diag((sp.csc_matrix((m,m)),Theta))
+                # D_bnds = sp.block_diag((sp.csc_matrix((m,m)),Theta))
                 # exactA = sp.csc_matrix(sp.bmat([ [Q + D_bnds, A.T], [A, None] ]))
                 # np.random.seed(0)
                 # xx = np.random.rand(3*m)
@@ -1765,18 +1896,18 @@ def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass,Massb
 
 
 set_log_level(40)
-beta = 1e-2
+beta = 1e-4
 c_NL = 1/3
 T = 1
-alpha_bd = .5#(np.exp(T)-1)*.5
+alpha_bd = .9#(np.exp(T)-1)*.5
 u_a = -alpha_bd
 u_b = alpha_bd
-Mvec = np.array([2**2+1])
+Mvec = np.array([8])
 errors = []
 
 for M in Mvec:
     dim_x = M**2
-    Nt = 25
+    Nt = M**2
     Dt = T/Nt
 
     print('\nsystem size:', 3*Nt*dim_x,'space 1D:',M,'timesteps:',Nt)
@@ -1796,11 +1927,22 @@ for M in Mvec:
     dummy = inner(Constant(0.0),v_func)*dx
 
     # assemble mass matrix
-    fmat = assemble(y_func*v_func*dx)
+    fmat = assemble(y_func*v_func*dx)#+inner(grad(y_func), grad(v_func))*dx)
     mat = as_backend_type(fmat).mat()
     Mmass = sp.csr_matrix(mat.getValuesCSR()[::-1], shape=mat.size)
+    
+    # mat = as_backend_type(assemble_system(Dt*y_func*v_func*dx,dummy,bc)[0]).mat()
+    # Mmass = sp.csr_matrix(mat.getValuesCSR()[::-1], shape=mat.size)
     matbc = as_backend_type(assemble_system(y_func*v_func*dx,dummy,bc)[0]).mat()
     Massbc = sp.csr_matrix(matbc.getValuesCSR()[::-1], shape=mat.size)
+    
+    Massu = Massbc.copy()
+    boundary_dofs = list(bc.get_boundary_values().keys())
+    Massu.setdiag(np.where(np.isin(np.arange(Massu.shape[0]), boundary_dofs), 0.0, Massu.diagonal()))
+    Massu.eliminate_zeros()
+    
+    # print(Massu.todense())
+
     # bc.apply(fmat)
     # matbc = as_backend_type(fmat).mat()
     # Massbc = sp.csr_matrix(matbc.getValuesCSR()[::-1], shape=mat.size)
@@ -1814,19 +1956,31 @@ for M in Mvec:
     gradcs = []
 
     tvec = np.linspace(0,T,Nt+1)
-    y0 = Expression('(2/(pi*pi)*exp(T)-2/(2+pi*pi)*exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=T,t=tvec[0])
+    y0 = Expression('(2/(pi*pi)*exp(T)-2/(2+pi*pi)*exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=float(T),t=float(tvec[0]))
 
     for j in range(1,Nt+1):
-        yext = Expression('(2/(pi*pi)*exp(T)-2/(2+pi*pi)*exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=T,t=tvec[j])
-        u_exact_func = Expression('fmax(fmin((exp(T)-exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1]),alpha),-alpha)', element=V_elt, alpha=alpha_bd,T=T,t=tvec[j],beta=beta)
-        phiext = beta*Expression('(exp(T)-exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=T,t=tvec[j])
+        yext = Expression('(2/(pi*pi)*exp(T)-2/(2+pi*pi)*exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=float(T),
+                        t=float(tvec[j]))
+        # u_exact_func = Expression('fmax(fmin((exp(T)-exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1]),alpha),-alpha)', element=V_elt, alpha=float(alpha_bd),
+        #                 T=float(T),
+        #                 t=float(tvec[j]))
+        # phiext = beta*Expression('(exp(T)-exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=float(T),
+        #                 t=float(tvec[j]))
 
-        # fhat = Constant(0.0) #
-        fhat= -u_exact_func + Expression('(exp(T)-exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt, alpha=alpha_bd,T=T,t=tvec[j]) + d(yext,c_NL)
+        fhat = Constant(0.0) #
+        # fhat = -u_exact_func + Expression('(exp(T)-exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt, alpha=alpha_bd,T=T,t=tvec[j]) + d(yext,c_NL)
+        # fhat = -u_exact_func + Expression(
+        #                 '(exp(T)-exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])',
+        #                 element=V_elt,
+        #                 alpha=float(alpha_bd),
+        #                 T=float(T),
+        #                 t=float(tvec[j])) + d(yext, c_NL)
+
         if j == 1:
             fhat += 1/Dt*y0
         # adj rhs
-        y_hat = yext + Expression('(beta*exp(t) + beta*(exp(T)-exp(t))*pi*pi/2)*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=T,t=tvec[j],beta=beta) + d_prime(yext,c_NL)*phiext
+        y_hat = yext #+ Expression('(beta*exp(t) + beta*(exp(T)-exp(t))*pi*pi/2)*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=float(T),
+                        # t=float(tvec[j]),beta=float(beta)) + d_prime(yext,c_NL)*phiext
         
         # grad_c = beta*u_exact_func - phiext
         
@@ -1835,21 +1989,23 @@ for M in Mvec:
         bs.append(fhat)
         cs.append(y_hat)
 
-    x,adj,s,pinf,dinf,mu,ipm_iters,iter_inner = IPM_SQPt(dim_x,Nt,Dt,bs,cs,u_a,u_b,V,y_func,v_func,beta,Mmass,Massbc,bc,c_NL,solver='ipgmres',tol_new=3e-1,alphatype='line',tol=1e-10,restart=1000,fix_tol=1e-8,maxiter=30,maxinner=1000)
-    print(np.max(x[Nt*dim_x:]),np.min(x[Nt*dim_x:]))
+    x,adj,s,pinf,dinf,mu,ipm_iters,iter_inner = IPM_SQPt(dim_x,Nt,Dt,bs,cs,u_a,u_b,V,y_func,v_func,beta,Mmass,Massbc,Massu,bc,c_NL,solver='gmres',tol_new=.6,
+                                                         alphatype='line',tol=1e-8,restart=1000,fix_tol=1e-6,maxiter=30,maxinner=500,vcycl=3)
+    # print(np.max(x[Nt*dim_x:]),np.min(x[Nt*dim_x:]))
     print('total inner its:',sum(iter_inner))
-    
-    e_fenics = np.zeros(Nt)
-    for k in range(Nt-1):
-    # compute L2 norm of global errorh
-    # using fenics errornorm
-        y_exact_func = yexs[k]
-        y_soln_func.vector()[:] = x[dim_x*k:dim_x*(k+1)]
-        e_fenics[k] = errornorm(y_exact_func, y_soln_func)
+    print('avg inner its:',np.mean(iter_inner))
+    print('norm of solution',np.linalg.norm(x))
+    # e_fenics = np.zeros(Nt)
+    # for k in range(Nt-1):
+    # # compute L2 norm of global errorh
+    # # using fenics errornorm
+    #     y_exact_func = yexs[k]
+    #     y_soln_func.vector()[:] = x[dim_x*k:dim_x*(k+1)]
+    #     e_fenics[k] = errornorm(y_exact_func, y_soln_func)
 
-    max_norm2 = np.max(e_fenics)
-    print('Fenics |e|_2 =' , max_norm2)
-    errors.append(max_norm2)
+    # max_norm2 = np.max(e_fenics)
+    # print('Fenics |e|_2 =' , max_norm2)
+    # errors.append(max_norm2)
     
 # fig, ax = plt.subplots(figsize = (8, 5))
 # dx_vec = 1/Mvec
@@ -1876,7 +2032,7 @@ xx = xx_vec.reshape(M,M)
 yy = yy_vec.reshape(M,M)
 v2d = vertex_to_dof_map(V)
 
-k = 5
+k = Nt - 10
 
 y_ipm = x[k*dim_x:(k+1)*dim_x][v2d]
 u_ipm = x[Nt*dim_x+k*dim_x:Nt*dim_x+(k+1)*dim_x][v2d]
@@ -1903,10 +2059,10 @@ ax.plot_surface(xx, yy, UU, cmap = cm.RdBu, linewidth = 0.5, edgecolors = 'k')
 ax = fig.add_subplot(233, projection = '3d')
 ax.plot_surface(xx, yy, PP, cmap = cm.RdBu, linewidth = 0.5, edgecolors = 'k')
 
-ax = fig.add_subplot(234, projection = '3d')
-ax.plot_surface(xx, yy, YYex, cmap = cm.RdBu, linewidth = 0.5, edgecolors = 'k')
-ax = fig.add_subplot(235, projection = '3d')
-ax.plot_surface(xx, yy, UUex, cmap = cm.RdBu, linewidth = 0.5, edgecolors = 'k')
-ax = fig.add_subplot(236, projection = '3d')
-ax.plot_surface(xx, yy, PPex, cmap = cm.RdBu, linewidth = 0.5, edgecolors = 'k')
+# ax = fig.add_subplot(234, projection = '3d')
+# ax.plot_surface(xx, yy, YYex, cmap = cm.RdBu, linewidth = 0.5, edgecolors = 'k')
+# ax = fig.add_subplot(235, projection = '3d')
+# ax.plot_surface(xx, yy, UUex, cmap = cm.RdBu, linewidth = 0.5, edgecolors = 'k')
+# ax = fig.add_subplot(236, projection = '3d')
+# ax.plot_surface(xx, yy, PPex, cmap = cm.RdBu, linewidth = 0.5, edgecolors = 'k')
 plt.show()
