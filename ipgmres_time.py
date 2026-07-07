@@ -947,6 +947,7 @@ def ipgmres(A, b, A_pde,Q,A1,A2,B1,B2,D_bnds,b_pde,theta_inv,r_P,r_D,r_mu,x_bar,
         
         Axnew, xinew = _byprods2(y,zvs[:col+1,:],m)
         xi += xinew
+        # print('xi norm', np.linalg.norm(xi))
         # xi += y @ zvs[:col+1, :]
         
         du = x[m:n_p]
@@ -966,6 +967,7 @@ def ipgmres(A, b, A_pde,Q,A1,A2,B1,B2,D_bnds,b_pde,theta_inv,r_P,r_D,r_mu,x_bar,
         xi_Q = xi[:n_p]      # n_p
         xi_adj = xi[n_p:2*n_p]  # n_p
         xi_x = xi[2*n_p:2*n_p+m] # m
+        # print('xi norm', np.linalg.norm(xi_Q), np.linalg.norm(xi_adj), np.linalg.norm(xi_x),np.linalg.norm(xi[2*n_p+m:]))
         z_a = s_bar[:m]
         z_b = s_bar[m:]
         dz = np.concatenate((np.zeros(m), dz_a - dz_b))
@@ -1761,6 +1763,9 @@ def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass,Massb
             # print('hrer',np.linalg.norm((P @ xx - spla.spsolve(exactA,xx))))
             # print(np.linalg.norm(Q11@xx)/np.linalg.norm(xx),np.linalg.norm((Q22+Theta)@xx)/np.linalg.norm(xx),np.linalg.norm(At@xx)/np.linalg.norm(xx),np.linalg.norm(Jl@xx)/np.linalg.norm(xx))
             # break
+            # from forrowan import ipgmres
+            # lhs, ds, p_inf, d_inf, mu1, alpha_x, alpha_s,itn = ipgmres(curlA,rhs, A,Q,sp.block_diag((sp.csc_matrix((m,m)),Theta)),b,theta_inv,r_P,r_D,r_mu,
+            #     x,s,rho,u_a,u_b,c,mu,sigmamin,sigmamax,tol_new,alphatype,M=P, rtol=fix_tol,restart=restart,maxiter=maxinner)
             lhs, ds, p_inf, d_inf, mu1, alpha_x, alpha_s,itn = ipgmres(curlA,rhs, A,Q,Q11,Q22,At,Jl,Theta,b,theta_inv,r_P,r_D,r_mu,
                 x,s,rho,u_a,u_b,c,mu,sigmamin,sigmamax,tol_new,alphatype,M=P, rtol=fix_tol,restart=restart,maxiter=maxinner)
             # print(np.linalg.norm(lhs))
@@ -1989,7 +1994,7 @@ for M in Mvec:
         bs.append(fhat)
         cs.append(y_hat)
 
-    x,adj,s,pinf,dinf,mu,ipm_iters,iter_inner = IPM_SQPt(dim_x,Nt,Dt,bs,cs,u_a,u_b,V,y_func,v_func,beta,Mmass,Massbc,Massu,bc,c_NL,solver='gmres',tol_new=.6,
+    x,adj,s,pinf,dinf,mu,ipm_iters,iter_inner = IPM_SQPt(dim_x,Nt,Dt,bs,cs,u_a,u_b,V,y_func,v_func,beta,Mmass,Massbc,Massu,bc,c_NL,solver='ipgmres',tol_new=.6,
                                                          alphatype='line',tol=1e-8,restart=1000,fix_tol=1e-6,maxiter=30,maxinner=500,vcycl=3)
     # print(np.max(x[Nt*dim_x:]),np.min(x[Nt*dim_x:]))
     print('total inner its:',sum(iter_inner))
@@ -2065,4 +2070,4 @@ ax.plot_surface(xx, yy, PP, cmap = cm.RdBu, linewidth = 0.5, edgecolors = 'k')
 # ax.plot_surface(xx, yy, UUex, cmap = cm.RdBu, linewidth = 0.5, edgecolors = 'k')
 # ax = fig.add_subplot(236, projection = '3d')
 # ax.plot_surface(xx, yy, PPex, cmap = cm.RdBu, linewidth = 0.5, edgecolors = 'k')
-plt.show()
+# plt.show()

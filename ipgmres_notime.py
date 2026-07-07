@@ -72,22 +72,24 @@ def get_mat_FEM_nonlin(M,L,alpha,beta,c_NL):
     # assemble mass matrix
     mass = y*v*dx
     Mass = assemble(mass)
-    Mmass = sp.csr_matrix(Mass.array())
+    # Mmass = sp.csr_matrix(Mass.array())
+    mat = as_backend_type(Mass).mat()
+    Mmass = sp.csr_matrix(mat.getValuesCSR()[::-1], shape=mat.size)
     
     # exact soln
     V_elt = V.ufl_element()
     y_exact_func = Expression('1/(2*pi*pi)*sin(pi*x[0])*sin(pi*x[1])', element=V_elt)
-    # u_exact_func = Expression('fmax( fmin(sin(pi*x[0])*sin(pi*x[1]), alpha), -alpha)', element=V_elt, alpha=alpha)
-    # phi_exact = beta*Expression('sin(pi*x[0])*sin(pi*x[1])', element=V_elt)
-    # # rhs b
-    # f_hat = 2*np.pi**2*y_exact_func + d_func(y_exact_func,V_elt,c_NL) - u_exact_func
-    # # adj rhs
-    # y_hat = 2*np.pi**2*phi_exact + d_prime_func(y_exact_func,V_elt,c_NL)*phi_exact + y_exact_func
+    u_exact_func = Expression('fmax( fmin(sin(pi*x[0])*sin(pi*x[1]), alpha), -alpha)', element=V_elt, alpha=alpha)
+    phi_exact = beta*Expression('sin(pi*x[0])*sin(pi*x[1])', element=V_elt)
+    # rhs b
+    f_hat = 2*np.pi**2*y_exact_func + d_func(y_exact_func,V_elt,c_NL) - u_exact_func
+    # adj rhs
+    y_hat = 2*np.pi**2*phi_exact + d_prime_func(y_exact_func,V_elt,c_NL)*phi_exact + y_exact_func
     
     # rhs b
-    f_hat = Constant(0.0)
+    # f_hat = Constant(0.0)
     # # # adj rhs
-    y_hat = -y_exact_func
+    # y_hat = -y_exact_func
     
  
     return f_hat, y_hat, Mmass, y_exact_func, coordinates, v2d, d2v, d_fenics, y, v,bc,y_soln_func,mesh
@@ -1062,7 +1064,9 @@ def update_SQP(f_hat_0,y_hat_0,d_fenics,y,v,y_,adj,bc,c_NL):
     a = inner(grad(y), grad(v))*dx + d_fenics*y*v*dx
     dummy = inner(Constant(0.0),v)*dx
     D, dummy1 = assemble_system(a, dummy, bc) # preserves symmetry
-    D = sp.csc_matrix(D.array())
+    # D = sp.csc_matrix(D.array())
+    mat = as_backend_type(D).mat()
+    D = sp.csr_matrix(mat.getValuesCSR()[::-1], shape=mat.size)
     
     # update b
     d_fenics.vector()[:] = -d(y_,c_NL) + d_prime(y_,c_NL)*y_
@@ -1074,7 +1078,9 @@ def update_SQP(f_hat_0,y_hat_0,d_fenics,y,v,y_,adj,bc,c_NL):
     d_fenics.vector()[:] = d_dblprime(y_,c_NL)*adj
     q11 = y*v*dx + d_fenics*y*v*dx
     Q11 = assemble(q11)
-    Q11 = sp.csc_matrix(Q11.array())
+    # Q11 = sp.csc_matrix(Q11.array())
+    mat = as_backend_type(Q11).mat()
+    Q11 = sp.csr_matrix(mat.getValuesCSR()[::-1], shape=mat.size)
     
     # q22 = beta*y*v*dx + d_fenics*y*v*dx
     # Q22 = assemble(q22)
@@ -1325,23 +1331,46 @@ def IPM_SQP(dim_x,f_hat_0,y_hat_0,u_a,u_b,d_fenics,y_func,v_func,beta,Mass,bc,c_
                 Pnew = lambda y: prec_new(y,Q11,beta*Mass+Theta,K,-Mass)
                 P = spla.LinearOperator((3*m,3*m), Pnew)
                 lhs, info = spla.gmres(curlA,rhs, callback=counter, callback_type='legacy',rtol=fix_tol,M=P,restart=restart)
-                print(np.linalg.norm(lhs))
+                # print(np.linalg.norm(lhs))
                 # lhs, info = spla.bicgstab(curlA,rhs, callback=counter,rtol=fix_tol,M=P,maxiter=500)
                 info = len(iters)
             else:
                 lhs = spla.spsolve(curlA, rhs)
                 
-            dx = lhs[:n]
+            dxx = lhs[:n]
             dadj = lhs[n:] # dual step
-            dz_ua = (-z_ua * dx[m:] + mu)/(u - u_a) - z_ua
-            dz_ub = (z_ub * dx[m:] + mu)/(u_b - u) - z_ub
+            dz_ua = (-z_ua * dxx[m:] + mu)/(u - u_a) - z_ua
+            dz_ub = (z_ub * dxx[m:] + mu)/(u_b - u) - z_ub
             ds = np.concatenate((dz_ua, dz_ub))
 
-            alpha_x,alpha_s = get_alpha(x,s,dx,ds,m,rho,u_a,u_b,c,Q,mu,A,b,bmerit=bmerit,alphatype=alphatype)
+            alpha_x,alpha_s = get_alpha(x,s,dxx,ds,m,rho,u_a,u_b,c,Q,mu,A,b,bmerit=bmerit,alphatype=alphatype)
             # print(alpha_x,alpha_s)
+            
+            
+            
+            condi = dxx[m:]/(u_b-x[m:]) > .5
+            
+            dz_uaaff = -z_ua * dxx[m:]/(u - u_a) - z_ua
+            dz_ubaff = z_ub * dxx[m:]/(u_b - u) - z_ub
+            dsaff = np.concatenate((dz_uaaff, dz_ubaff))
+            alpha_xaff = 1.0
+            alpha_saff = get_alpha(x,s,dxx,dsaff,m,1.0,u_a,u_b,c,Q,0.0,A,b,alphatype=None)[1]
+            
+            condition = ds/s > -.999
+            print(condition.sum(), ds.shape[0])
+            xaff = x + alpha_xaff * dxx
+            saff = s + alpha_saff * dsaff
+            saff[condition] = (s + dsaff)[condition] # full step, u is a the bound so s just needs to be non-zero
+            
+            uaff = xaff[m:]
+            z_uaaff = saff[:m]
+            z_ubaff = saff[m:]
+            muaff = ((uaff - u_a).T @ z_uaaff + (u_b - uaff).T @ z_ubaff)/n
+            
+            
                         
             # Make step
-            x = x + alpha_x * dx
+            x = x + alpha_x * dxx
             adj = adj + alpha_s * dadj
             s = s + alpha_s * ds
             
@@ -1382,6 +1411,7 @@ def IPM_SQP(dim_x,f_hat_0,y_hat_0,u_a,u_b,d_fenics,y_func,v_func,beta,Mass,bc,c_
             # sigma is the reduction in mu
             
             sigma = max(1 - alpha_x, 1 - alpha_s)**3
+            # sigma = (muaff/mu)**3
             sigma = min(sigma, sigmamax)
             sigma = max(sigma, sigmamin)
             
@@ -1426,8 +1456,8 @@ for i, M in enumerate(M_vec):
     
     
     x,adj,s,pinf,dinf,mu,ipm_iters,iter_inner = IPM_SQP(dim_x,b,c,u_a,u_b,d_fenics,y_func,v_func,beta,Mmass,bc,c_NL,
-                                                        tol=1e-10,solver='gmres',alphatype='line', #tolmax=1e-12,tol0=1e-4,
-                                                        fix_tol=1e-8,tol_new=.3,inner_show=False,outer_show=True,restart=1000,maxiter=30)
+                                                        tol=1e-8,solver='gmres',alphatype='line', #tolmax=1e-12,tol0=1e-4,
+                                                        fix_tol=1e-6,tol_new=.3,inner_show=False,outer_show=True,restart=1000,maxiter=30)
     
     # tolmax=1e-10,tol0=1e-4
     print(np.linalg.norm(x))

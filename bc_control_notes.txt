@@ -1,0 +1,23 @@
+M @ y + A.T @ p = yhat     in domain
+beta*M_b @ u - B.T @ p = 0 on bdy
+A @ y - B @ u = f          in domain
+
+
+
+
+1. Solve for p (y known):
+
+A.T @ p = yhat - M @ y     in domain
+Neumann BC dp/dn = 0       on EW bdy
+Dirichlet BC p = 0         on NS bdy
+
+Calc u:
+u = 1/beta * p             on EW bdy
+
+2. Solve for y (u known):
+
+A @ y = f	           in domain
+Neumann BC dy/dn = u       on EW bdy
+Dirichlet BC y = 0         on NS bdy
+
+
