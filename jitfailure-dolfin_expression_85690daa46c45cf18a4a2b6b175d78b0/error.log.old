@@ -1,0 +1,4 @@
+/tmp/tmp31ra9u9f/dolfin_expression_85690daa46c45cf18a4a2b6b175d78b0.cpp: In member function 'virtual void dolfin::dolfin_expression_85690daa46c45cf18a4a2b6b175d78b0::eval(Eigen::Ref<Eigen::Matrix<double, -1, 1> >, Eigen::Ref<const Eigen::Matrix<double, -1, 1> >) const':
+/tmp/tmp31ra9u9f/dolfin_expression_85690daa46c45cf18a4a2b6b175d78b0.cpp:62:53: error: expected ';' before 'sin'
+   62 |           values[0] = (1 + eps*x[0] - eps*x[0]*x[0])sin(pi*x[1]);
+      |                                                     ^~~

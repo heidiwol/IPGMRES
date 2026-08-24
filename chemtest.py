@@ -106,34 +106,52 @@ for M in Mvec:
 
     # Solve KKT
     
-    KKT = sp.bmat([
-        [Q11,  None, Amat.T],
-        [None, Q22,  -Mg.T ],
-        [Amat, -Mg,  None  ]
-    ], format="csr")
-
-    rhs = np.concatenate([
-        rhs_p.get_local(),
-        np.zeros(n_u),
-        rhs_f.get_local()
-    ])
-
-    # -----------------------------
-    # Solve
-    # -----------------------------
-    sol = spla.spsolve(KKT, rhs)
-
-    y = sol[:n]
-    u = sol[n:n+n_u]
-    p = sol[n+n_u:]
-
-    # Solve adjoint
+    iter = 0
+    maxiter = 100
+    tol = 1e-6
+    alpha = .5
     
-    # p = spla.spsolve(Amat, rhs_p.get_local() - Q11 @ y_ex.vector().get_local())
+    y = np.zeros(n)
+    p = np.zeros(n)
+    u = np.zeros(n_u)
     
-    print('L2 adjoint eqn:', np.linalg.norm(Q11 @ y + Amat.T @ p - rhs_p.get_local()))    
-    print('L2 gradient eqn:', np.linalg.norm(Q22 @ u - Mg.T @ p))    
-    print('L2 state eqn:', np.linalg.norm(Amat @ y - rhs_f.get_local() - Mg @ u))
+    while iter < maxiter:
+        iter += 1
+        print("Newton iteration:", iter)
+    
+        KKT = sp.bmat([
+            [Q11,  None, Amat.T],
+            [None, Q22,  -Mg.T ],
+            [Amat, -Mg,  None  ]
+        ], format="csr")
+
+        rhs = np.concatenate([
+            Q11 @ y + Amat.T @ p - rhs_p.get_local(),
+            Q22 @ u - Mg.T @ p,
+            Amat @ y - Mg @ u - rhs_f.get_local()
+        ])
+        
+        lhs = spla.spsolve(KKT, -rhs)
+        
+        dyy = lhs[:n]
+        duu = lhs[n:n+n_u]
+        dpp = lhs[n+n_u:] # dual step
+                    
+        # Make step
+        y = y + alpha * dyy
+        p = p + alpha * dpp
+        u = u + alpha * duu
+    
+        adjinf = np.linalg.norm(Q11 @ y + Amat.T @ p - rhs_p.get_local())
+        gradinf = np.linalg.norm(Q22 @ u - Mg.T @ p)
+        stateinf = np.linalg.norm(Amat @ y - rhs_f.get_local() - Mg @ u)
+        print('L2 adjoint eqn:', adjinf)    
+        print('L2 gradient eqn:', gradinf)    
+        print('L2 state eqn:', stateinf)
+        
+        if max(adjinf, gradinf, stateinf) < tol:
+            print("Converged!")
+            break
 
     # error norms
     

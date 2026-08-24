@@ -38,61 +38,23 @@ tim = Timer()
 # tim.tik()
 # tim.tok()
 
+# def d(y,c_NL=1/3):
+#     return -y + c_NL*y**3
+
+# def d_prime(y,c_NL=1/3):
+#     return -1 + 3*c_NL*y**2
+
+# def d_dblprime(y,c_NL=1/3):
+#     return 3*c_NL*2*y
+
 def d(y,c_NL=1/3):
-    return -y + c_NL*y**3
+    return 0.0
 
 def d_prime(y,c_NL=1/3):
-    return -1 + 3*c_NL*y**2
+    return 0.0
 
 def d_dblprime(y,c_NL=1/3):
-    return 3*c_NL*2*y
-
-def d_func(y,V_elt,c_NL=1/3):
-    return d(y,c_NL=1/3)
-
-def d_prime_func(y,V_elt,c_NL=1/3):
-    return d_prime(y,c_NL=1/3)
-
-def get_mat_FEM_nonlin(M,L,alpha,beta,c_NL):
-    M = M-1 # for simplicity
-
-    # Create mesh and define function space
-    mesh = RectangleMesh(Point(-L,-L),Point(L,L),M,M)
-    coordinates = mesh.coordinates()
-    V = FunctionSpace(mesh, 'P', 1)
-    v2d = vertex_to_dof_map(V)
-    d2v = dof_to_vertex_map(V)
-    d_fenics = Function(V) # functions for updating etc.
-    y_soln_func = Function(V)
-
-    # Define variational problem
-    y = TrialFunction(V)
-    v = TestFunction(V)
-    bc = DirichletBC(V, 0.0, DomainBoundary())    
-    # assemble mass matrix
-    mass = y*v*dx
-    Mass = assemble(mass)
-    # Mmass = sp.csr_matrix(Mass.array())
-    mat = as_backend_type(Mass).mat()
-    Mmass = sp.csr_matrix(mat.getValuesCSR()[::-1], shape=mat.size)
-    
-    # exact soln
-    V_elt = V.ufl_element()
-    y_exact_func = Expression('1/(2*pi*pi)*sin(pi*x[0])*sin(pi*x[1])', element=V_elt)
-    u_exact_func = Expression('fmax( fmin(sin(pi*x[0])*sin(pi*x[1]), alpha), -alpha)', element=V_elt, alpha=alpha)
-    phi_exact = beta*Expression('sin(pi*x[0])*sin(pi*x[1])', element=V_elt)
-    # rhs b
-    f_hat = 2*np.pi**2*y_exact_func + d_func(y_exact_func,V_elt,c_NL) - u_exact_func
-    # adj rhs
-    y_hat = 2*np.pi**2*phi_exact + d_prime_func(y_exact_func,V_elt,c_NL)*phi_exact + y_exact_func
-    
-    # rhs b
-    # f_hat = Constant(0.0)
-    # # # adj rhs
-    # y_hat = -y_exact_func
-    
- 
-    return f_hat, y_hat, Mmass, y_exact_func, coordinates, v2d, d2v, d_fenics, y, v,bc,y_soln_func,mesh
+    return 0.0
 
 def obj(x,c,Q,mu,u_a,u_b,A,b,bmerit=0.0):
     m = int(len(x)/2)
@@ -1057,11 +1019,12 @@ def ipgmres(A, b, A_pde,Q,A1,A2,B1,B2,D_bnds,b_pde,theta_inv,r_P,r_D,r_mu,x_bar,
     
     return x, ds, p_inf, d_inf, mu, alpha_x, alpha_s, itn
 
-def update_SQP(f_hat_0,y_hat_0,d_fenics,y,v,y_,adj,bc,c_NL):
+def update_SQP(f_hat_0,y_hat_0,y,v,y_,adj,bc,c_NL,funcspace):
     
     # update A
-    d_fenics.vector()[:] = d_prime(y_,c_NL) # will only work for vector def
-    a = inner(grad(y), grad(v))*dx + d_fenics*y*v*dx
+    afunc = Function(funcspace)
+    afunc.vector()[:] = d_prime(y_,c_NL) # will only work for vector def
+    a = inner(grad(y), grad(v))*dx + afunc*y*v*dx
     dummy = inner(Constant(0.0),v)*dx
     D, dummy1 = assemble_system(a, dummy, bc) # preserves symmetry
     # D = sp.csc_matrix(D.array())
@@ -1069,16 +1032,17 @@ def update_SQP(f_hat_0,y_hat_0,d_fenics,y,v,y_,adj,bc,c_NL):
     D = sp.csr_matrix(mat.getValuesCSR()[::-1], shape=mat.size)
     
     # update b
-    d_fenics.vector()[:] = -d(y_,c_NL) + d_prime(y_,c_NL)*y_
-    f_hat = f_hat_0*v*dx + d_fenics*v*dx
+    bfunc = Function(funcspace)
+    bfunc.vector()[:] = -d(y_,c_NL) + d_prime(y_,c_NL)*y_
+    f_hat = f_hat_0*v*dx + bfunc*v*dx
     mass = y*v*dx
     Mas, b = assemble_system(mass,f_hat,bc)
 
     # update Q
-    d_fenics.vector()[:] = d_dblprime(y_,c_NL)*adj
-    q11 = y*v*dx + d_fenics*y*v*dx
+    qfunc = Function(funcspace)
+    qfunc.vector()[:] = d_dblprime(y_,c_NL)*adj
+    q11 = y*v*dx + qfunc*y*v*dx
     Q11 = assemble(q11)
-    # Q11 = sp.csc_matrix(Q11.array())
     mat = as_backend_type(Q11).mat()
     Q11 = sp.csr_matrix(mat.getValuesCSR()[::-1], shape=mat.size)
     
@@ -1087,12 +1051,19 @@ def update_SQP(f_hat_0,y_hat_0,d_fenics,y,v,y_,adj,bc,c_NL):
     # Q22 = sp.csc_matrix(Q22.array())
     
     # update c
-    d_fenics.vector()[:] = d_dblprime(y_,c_NL)*y_*adj
-    y_hat = -y_hat_0*v*dx - d_fenics*v*dx
+    cfunc = Function(funcspace)
+    cfunc.vector()[:] = d_dblprime(y_,c_NL)*y_*adj
+    y_hat = -y_hat_0*v*dx - cfunc*v*dx
     y_hat_dof = assemble(y_hat)
-    y_hat_dof = y_hat_dof.get_local()
-    c_y = y_hat_dof
+    
+    # Q11, y_hat_dof = assemble_system(q11,y_hat,bc)
+    
+    # mat = as_backend_type(Q11).mat()
+    # Q11 = sp.csr_matrix(mat.getValuesCSR()[::-1], shape=mat.size)
+    
+    c_y = y_hat_dof.get_local()
     c_u = np.zeros(adj.shape[0])
+    # c_u = assemble_system(mass, -y_hat_0[1]*v*dx, bc)[1].get_local()
     c = np.concatenate((c_y,c_u))
     
     return D, Q11, b, c
@@ -1199,7 +1170,7 @@ def prec_matching(y,Q11,M_tilde,Q22_diag,ml):
     x[m:n] = y[m:n]/Q22_diag
     return x
 
-def IPM_SQP(dim_x,f_hat_0,y_hat_0,u_a,u_b,d_fenics,y_func,v_func,beta,Mass,bc,c_NL,
+def IPM_SQP(dim_x,f_hat_0,y_hat_0,u_a,u_b,y_func,v_func,beta,Mass,Massu,bc,c_NL,funcspace,
             alphatype=None,tol=1e-8,maxiter=200,solver='ipminres',fix_tol=1e-10,
             tol_new=1e-3,inner_show=False,outer_show=False,tolmax=None,tol0=None,bmerit=0.0,restart=20):
     n = dim_x*2 #d_fenics.vector().get_local().shape[0]*2
@@ -1243,10 +1214,10 @@ def IPM_SQP(dim_x,f_hat_0,y_hat_0,u_a,u_b,d_fenics,y_func,v_func,beta,Mass,bc,c_
         z_ub = s[m:]
         z_vec = np.concatenate((np.zeros(m), z_ua - z_ub))
 
-        K, Q11, b, c = update_SQP(f_hat_0,y_hat_0,d_fenics,y_func,v_func,y,adj,bc,c_NL)
+        K, Q11, b, c = update_SQP(f_hat_0,y_hat_0,y_func,v_func,y,adj,bc,c_NL,funcspace)
         
         Q = sp.bmat([[Q11, None], [None, beta*Mass]])
-        A = sp.hstack([K, -Mass])
+        A = sp.hstack([K, -Massu])
         
         if iter == 1:
             xinf0 = np.linalg.norm(A @ x - b)
@@ -1348,24 +1319,24 @@ def IPM_SQP(dim_x,f_hat_0,y_hat_0,u_a,u_b,d_fenics,y_func,v_func,beta,Mass,bc,c_
             
             
             
-            condi = dxx[m:]/(u_b-x[m:]) > .5
+            # condi = dxx[m:]/(u_b-x[m:]) > .5
             
-            dz_uaaff = -z_ua * dxx[m:]/(u - u_a) - z_ua
-            dz_ubaff = z_ub * dxx[m:]/(u_b - u) - z_ub
-            dsaff = np.concatenate((dz_uaaff, dz_ubaff))
-            alpha_xaff = 1.0
-            alpha_saff = get_alpha(x,s,dxx,dsaff,m,1.0,u_a,u_b,c,Q,0.0,A,b,alphatype=None)[1]
+            # dz_uaaff = -z_ua * dxx[m:]/(u - u_a) - z_ua
+            # dz_ubaff = z_ub * dxx[m:]/(u_b - u) - z_ub
+            # dsaff = np.concatenate((dz_uaaff, dz_ubaff))
+            # alpha_xaff = 1.0
+            # alpha_saff = get_alpha(x,s,dxx,dsaff,m,1.0,u_a,u_b,c,Q,0.0,A,b,alphatype=None)[1]
             
-            condition = ds/s > -.999
-            print(condition.sum(), ds.shape[0])
-            xaff = x + alpha_xaff * dxx
-            saff = s + alpha_saff * dsaff
-            saff[condition] = (s + dsaff)[condition] # full step, u is a the bound so s just needs to be non-zero
+            # condition = ds/s > -.999
+            # # print(condition.sum(), ds.shape[0])
+            # xaff = x + alpha_xaff * dxx
+            # saff = s + alpha_saff * dsaff
+            # saff[condition] = (s + dsaff)[condition] # full step, u is a the bound so s just needs to be non-zero
             
-            uaff = xaff[m:]
-            z_uaaff = saff[:m]
-            z_ubaff = saff[m:]
-            muaff = ((uaff - u_a).T @ z_uaaff + (u_b - uaff).T @ z_ubaff)/n
+            # uaff = xaff[m:]
+            # z_uaaff = saff[:m]
+            # z_ubaff = saff[m:]
+            # muaff = ((uaff - u_a).T @ z_uaaff + (u_b - uaff).T @ z_ubaff)/n
             
             
                         
@@ -1430,14 +1401,14 @@ def IPM_SQP(dim_x,f_hat_0,y_hat_0,u_a,u_b,d_fenics,y_func,v_func,beta,Mass,bc,c_
 
 L = 1
 alpha_bd = .5
-beta = 1e-4
+beta = 1e-2
 c_NL = 1/3
 
 u_a = -alpha_bd
 u_b = alpha_bd
 
 # M + 1 points in each dimension, 2 dim
-nc = np.array([5])
+nc = np.array([5,6,7])
 M_vec = 2**nc + 1
 print(M_vec)
 
@@ -1450,13 +1421,58 @@ e_fenics = np.zeros_like(M_vec,dtype=float)
 for i, M in enumerate(M_vec):
     # space dimension
     dim_x = M**2
-    print('system size:', 3*dim_x)
+    print('M =', M, 'system size:', 3*dim_x)
     
-    b,c,Mmass,y_exact_func,coordinates,v2d,d2v,d_fenics,y_func,v_func,bc,y_soln_func,mesh = get_mat_FEM_nonlin(M,L,alpha_bd,beta,c_NL)
+    # b,c,Mmass,y_exact_func,coordinates,v2d,d2v,y_func,v_func,bc,y_soln_func,mesh,funcspace = get_mat_FEM_nonlin(M,L,alpha_bd,beta,c_NL)
+
+    # Create mesh and define function space
+    mesh = RectangleMesh(Point(-L,-L),Point(L,L),M-1,M-1)
+    coordinates = mesh.coordinates()
+    V = FunctionSpace(mesh, 'P', 1)
+    v2d = vertex_to_dof_map(V)
+    d2v = dof_to_vertex_map(V)
+    # d_fenics = Function(V) # functions for updating etc.
+    y_soln_func = Function(V)
+
+    # Define variational problem
+    y_func = TrialFunction(V)
+    v_func = TestFunction(V)
+    bc = DirichletBC(V, 0.0, DomainBoundary())    
+    # assemble mass matrix
+    mass = y_func*v_func*dx
+    Mass = assemble(mass)
+    # Mmass = sp.csr_matrix(Mass.array())
+    mat = as_backend_type(Mass).mat()
+    Mmass = sp.csr_matrix(mat.getValuesCSR()[::-1], shape=mat.size)
     
+    dummy = inner(Constant(0.0),v_func)*dx
+    matbc = as_backend_type(assemble_system(y_func*v_func*dx,dummy,bc)[0]).mat()
+    Massbc = sp.csr_matrix(matbc.getValuesCSR()[::-1], shape=mat.size)
     
-    x,adj,s,pinf,dinf,mu,ipm_iters,iter_inner = IPM_SQP(dim_x,b,c,u_a,u_b,d_fenics,y_func,v_func,beta,Mmass,bc,c_NL,
-                                                        tol=1e-8,solver='gmres',alphatype='line', #tolmax=1e-12,tol0=1e-4,
+    Massu = Massbc.copy()
+    boundary_dofs = list(bc.get_boundary_values().keys())
+    Massu.setdiag(np.where(np.isin(np.arange(Massu.shape[0]), boundary_dofs), 0.0, Massu.diagonal()))
+    Massu.eliminate_zeros()
+    
+    # exact soln
+    V_elt = V.ufl_element()
+    y_exact_func = Expression('1/(2*pi*pi)*sin(pi*x[0])*sin(pi*x[1])', element=V_elt)
+    u_exact_func = Expression('fmax( fmin(sin(pi*x[0])*sin(pi*x[1]), alpha), -alpha)', element=V_elt, alpha=alpha_bd)
+    phi_exact = Expression('beta*sin(pi*x[0])*sin(pi*x[1])', element=V_elt,beta=beta)
+    
+    y_exact_func = interpolate(y_exact_func, V)
+    u_exact_func = interpolate(u_exact_func, V)
+    phi_exact = interpolate(phi_exact, V)
+    # rhs b
+    b = 2*np.pi**2*y_exact_func + d(y_exact_func,c_NL) - u_exact_func
+    # adj rhs
+    yhat = 2*np.pi**2*phi_exact + d_prime(y_exact_func,c_NL)*phi_exact + y_exact_func
+    # gradrhs = beta*u_exact_func - phi_exact
+    
+    # yhatc = [yhat,-gradrhs]
+    
+    x,adj,s,pinf,dinf,mu,ipm_iters,iter_inner = IPM_SQP(dim_x,b,yhat,u_a,u_b,y_func,v_func,beta,Mmass,Massu,bc,c_NL,V,
+                                                        tol=1e-12,solver='exact',alphatype=None, #tolmax=1e-12,tol0=1e-4,
                                                         fix_tol=1e-6,tol_new=.3,inner_show=False,outer_show=True,restart=1000,maxiter=30)
     
     # tolmax=1e-10,tol0=1e-4
@@ -1482,3 +1498,50 @@ for i, M in enumerate(M_vec):
     e[i] = np.sqrt((y_ipm_dof - y_exact_dof).T @ Mmass @ (y_ipm_dof - y_exact_dof))
     print('|e|_2 =' , e[i])
     
+YY = x[:dim_x][v2d].reshape(M,M)
+UU = x[dim_x:][v2d].reshape(M,M)
+PP = adj[v2d].reshape(M,M)
+
+fig = plt.figure(figsize=(15, 5))
+fig.suptitle('Computed solution', fontsize=16)
+
+# Y
+ax = fig.add_subplot(131)
+im1 = ax.imshow(YY, cmap='RdBu', origin='lower',
+                extent=[xx.min(), xx.max(), yy.min(), yy.max()],
+                aspect='auto')
+ax.set_title('State y')
+ax.set_xlabel('x')
+ax.set_ylabel('y')
+fig.colorbar(im1, ax=ax)
+
+# U
+ax = fig.add_subplot(132)
+im2 = ax.imshow(UU, cmap='RdBu', origin='lower',
+                extent=[xx.min(), xx.max(), yy.min(), yy.max()],
+                aspect='auto')
+ax.set_title('Control u')
+ax.set_xlabel('x')
+ax.set_ylabel('y')
+fig.colorbar(im2, ax=ax)
+
+# P
+ax = fig.add_subplot(133)
+im3 = ax.imshow(PP, cmap='RdBu', origin='lower',
+                extent=[xx.min(), xx.max(), yy.min(), yy.max()],
+                aspect='auto')
+ax.set_title('Adjoint p')
+ax.set_xlabel('x')
+ax.set_ylabel('y')
+fig.colorbar(im3, ax=ax)
+
+plt.tight_layout()
+plt.show()
+
+plt.title("Error convergence, exact vs computed solution")
+plt.loglog(1/M_vec, e_fenics, label="State var")
+plt.loglog(1/M_vec,1/M_vec**2, label="O(1/M^2)", linestyle="--", color="black")
+plt.xlabel("1/M")
+plt.ylabel("Error")
+plt.legend()
+plt.show()

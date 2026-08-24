@@ -1410,11 +1410,11 @@ def prec_new(b,A1,A2,B1,B2,nt,dim_x,Kmats,D_t,vcyc):
     # x2 = spla.spsolve(A2,b2 - B2.T @ y3)
     
     x2 = chebyshev_semi_iteration_sparse(A2, b2 - B2.T @ y3, Iter=3, lmax=1)
-    # z1 = inv_B1(nt,dim_x,Kmats,D_t,B2 @ x2,vcyc)
-    # x1 = y1 - z1
-    # z2 = inv_B1T(nt,dim_x,Kmats,D_t,A1 @ z1,vcyc)
-    # x3 = y3 + z2
-    xx = np.concatenate((y1,x2,y3))
+    z1 = inv_B1(nt,dim_x,Kmats,D_t,B2 @ x2,vcyc)
+    x1 = y1 - z1
+    z2 = inv_B1T(nt,dim_x,Kmats,D_t,A1 @ z1,vcyc)
+    x3 = y3 + z2
+    xx = np.concatenate((x1,x2,x3))
     # print(np.max(spla.eigs(A2)[0]))
     return xx
 
@@ -1587,21 +1587,24 @@ def _update_SQPt(n,nt,dt,y_,adj_,f_hat_0,y_hat_0,funcspace,y,v,bc,c_NL):
 
 # newton
 
-def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass0,Massbc,Massu0,bc,c_NL,uex,
+def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass0,Massbc,Massu0,bc,c_NL,x0=None,
             alphatype='line',tol=1e-6,maxiter=100,solver='exact',itstart=15,fix_tol=1e-8,
             tol_new=0.0,inner_show=False,outer_show=True,tolmax=None,tol0=None,restart=1000,maxinner=1000,vcycl=3):
     n = nt*dim_x*2 #d_fenics.vector().get_local().shape[0]*2
     m = nt*dim_x # n*nt
     print('\n',m,'eq constraints,',n,'variables')
-
-    x = np.ones(n)*1e-2
+    
+    if x0 is None:
+        x = np.ones(n)*1e-2
+    else:
+        x = x0
     # x = xex*.995
     adj = np.zeros(m)
     s = np.ones(n)*1e+3
     z_vec = np.zeros(n)
 
     # Set fixed parameters, see below.
-    sigma1 = 0.1
+    sigma1 = 0.5
     sigmamin = 1e-2
     sigmamax = 0.95
     iter = 0
@@ -1695,8 +1698,8 @@ def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass0,Mass
         curlA = spla.LinearOperator((3*m,3*m), linop_A)
         
         # construct preconditioner
-        P_matc = lambda y: _prec_matching(y,n,m,Jl,Q11,Q22,Thetavec,At)
-        P = spla.LinearOperator((3*m,3*m), P_matc)
+        # P_matc = lambda y: _prec_matching(y,n,m,Jl,Q11,Q22,Thetavec,At)
+        # P = spla.LinearOperator((3*m,3*m), P_matc)
         
         
         
@@ -2074,10 +2077,10 @@ def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass0,Mass
             # sigma depending on the step lengths in the previous iteration.
             # sigma is the reduction in mu
             
-            sigma = max(1 - alpha_x, 1 - alpha_s)**3
+            sigma = max(1 - alpha_x, 1 - alpha_s)
                 
-            print('sigma', sigma)
-            # sigma = (muaff/mu)**3
+            # print('sigma', sigma)
+            # sigma = (muaff/mu)
             # sigmaold = sigma
             # print('sigma',max(1 - alpha_x, 1 - alpha_s)**3,(muaff/mu)**3)
             # print(mu,muaff, mu*sigmaaff)
@@ -2105,14 +2108,15 @@ def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass0,Mass
 
 
 set_log_level(40)
-beta = 1e-3
+beta = 1e-6
 c_NL = 1/3
 T = 1
-alpha_bd = .9#(np.exp(T)-1)*.5
+alpha_bd = 10 #(np.exp(T)-1)*.5
 u_a = -alpha_bd
 u_b = alpha_bd
-Mvec = np.array([20])
+Mvec = np.array([32])
 errors = []
+ts = .5
 
 for M in Mvec:
     dim_x = M**2
@@ -2123,6 +2127,7 @@ for M in Mvec:
 
     # Create mesh and define function space
     mesh = RectangleMesh(Point(-1,-1),Point(1,1),M-1,M-1)
+    # mesh = UnitSquareMesh(M-1,M-1)
     V = FunctionSpace(mesh, 'P', 1)
     y_soln_func = Function(V)
     coordinates = mesh.coordinates()
@@ -2166,46 +2171,119 @@ for M in Mvec:
 
     tvec = np.linspace(0,T,Nt+1)
     y0 = Expression('(2/(pi*pi)*exp(T)-2/(2+pi*pi)*exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=float(T),t=float(tvec[0]))
+    # y0 = Expression('2*pi*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=float(T),t=float(tvec[0]))
+    # y0 = Expression('x[0] > 9 && x[0] < 11 && x[1] > 9 && x[1] < 11 ? 1.2*sqrt(3) : 0', element=V_elt)
+    # y0 = Expression(
+    #     '1.2*sqrt(3)'
+    #     ' * 0.5*(tanh((x[0]-9)/eps) - tanh((x[0]-11)/eps))'
+    #     ' * 0.5*(tanh((x[1]-9)/eps) - tanh((x[1]-11)/eps))',
+    #     eps=.1,
+    #     element=V_elt
+    # )
+    y0 = interpolate(y0,V)
+    yhatold = interpolate(y0, V)
+    ynat = Function(V)
+    print(y0.vector().get_local().max())
     
-    xx_vec = coordinates[:,0]
-    yy_vec = coordinates[:,1]
-    u_exact = np.empty((Nt,dim_x))
+    # xx_vec = coordinates[:,0]
+    # yy_vec = coordinates[:,1]
+    # u_exact = np.empty((Nt,dim_x))
+    ipmvec = np.empty((2, Nt, dim_x))
+    neglap = as_backend_type(assemble_system(inner(grad(y_func), grad(v_func))*dx,dummy,bc)[0]).mat()
+    neglap = sp.csr_matrix(neglap.getValuesCSR()[::-1], shape=mat.size)
 
     for j in range(1,Nt+1):
-        u_exact[j-1] = np.clip((np.exp(T)-np.exp(tvec[j]))*np.cos(np.pi/2*xx_vec)*np.cos(np.pi/2*yy_vec),-alpha_bd,alpha_bd)[d2v]
+        # u_exact[j-1] = np.clip((np.exp(T)-np.exp(tvec[j]))*np.cos(np.pi/2*xx_vec)*np.cos(np.pi/2*yy_vec),-alpha_bd,alpha_bd)[d2v]
 
         yext = Expression('(2/(pi*pi)*exp(T)-2/(2+pi*pi)*exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=float(T),
                         t=float(tvec[j]))
-        u_exact_func = Expression('fmax(fmin((exp(T)-exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1]),alpha),-alpha)', element=V_elt, alpha=float(alpha_bd),
-                        T=float(T),
-                        t=float(tvec[j]))
-        phiext = beta*Expression('(exp(T)-exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=float(T),
-                        t=float(tvec[j]))
-
-        # fhat = Constant(0.0) #
-        fhat = -u_exact_func + Expression('(exp(T)-exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt, alpha=alpha_bd,T=T,t=tvec[j]) + d(yext,c_NL)
-        # fhat = -u_exact_func + Expression(
-        #                 '(exp(T)-exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])',
-        #                 element=V_elt,
-        #                 alpha=float(alpha_bd),
+        # u_exact_func = Expression('fmax(fmin((exp(T)-exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1]),alpha),-alpha)', element=V_elt, alpha=float(alpha_bd),
         #                 T=float(T),
-        #                 t=float(tvec[j])) + d(yext, c_NL)
+        #                 t=float(tvec[j]))
+        # phiext = beta*Expression('(exp(T)-exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=float(T),
+        #                 t=float(tvec[j]))
+
+        fhat = Constant(0.0)
+        # fhat = -u_exact_func + Expression('(exp(T)-exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt, alpha=alpha_bd,T=T,t=tvec[j]) + d(yext,c_NL)
+        if tvec[j] < ts:
+            fhat = d(yext, c_NL) + Expression('(exp(T)-exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])',element=V_elt,T=float(T),t=float(tvec[j]))
 
         if j == 1:
             fhat += 1/Dt*y0
         # adj rhs
-        y_hat = yext + Expression('(beta*exp(t) + beta*(exp(T)-exp(t))*pi*pi/2)*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=float(T),
-                        t=float(tvec[j]),beta=float(beta)) + d_prime(yext,c_NL)*phiext
+        # y_hat = yext #+ Expression('(beta*exp(t) + beta*(exp(T)-exp(t))*pi*pi/2)*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=float(T),
+                        # t=float(tvec[j]),beta=float(beta)) + d_prime(yext,c_NL)*phiext
+        # y_hat = Expression('t < ts ? 1 : -1', element=V_elt, t=float(tvec[j]), ts=float(ts))
+        
+        
+        if tvec[j] < ts:
+            # solve(Dt*inner(grad(y_func), grad(v_func))*dx + y_func*v_func*dx == -Dt*d(yhatold,c_NL)*v_func*dx + yhatold*v_func*dx,ynat,bc)
+            ynat = Expression('(2/(pi*pi)*exp(T)-2/(2+pi*pi)*exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=float(T),t=float(tvec[j]))
+        ynat = interpolate(ynat,V)
+        yhatold = ynat
+        y_hat = ynat
+        # print(ynat.vector().get_local().max())
+        # plot(ynat)
+        # plt.show()
+        # break
         
         # grad_c = beta*u_exact_func - phiext
-        
         # gradcs.append(grad_c)
-        yexs.append(yext)
+        # yexs.append(yext)
+        yexs.append(ynat)
         bs.append(fhat)
         cs.append(y_hat)
+        
+        ipmvec[0,j-1] = ynat.vector().get_local()
+        if tvec[j] >= ts:
+            ipmvec[1,j-1] = d(ipmvec[0,j-1]) + neglap @ ipmvec[0,j-1]
+        
+    xguess = ipmvec.flatten()
     
-    x,adj,s,pinf,dinf,mu,ipm_iters,iter_inner = IPM_SQPt(dim_x,Nt,Dt,bs,cs,u_a,u_b,V,y_func,v_func,beta,Mmass,Massbc,Massu,bc,c_NL,u_exact.flatten(),solver='ipgmres',tol_new=.1,
-                                                         alphatype='line',tol=1e-8,restart=1000,fix_tol=1e-6,maxiter=30,maxinner=500,vcycl=3)
+    from matplotlib.animation import FuncAnimation
+    xx_vec = coordinates[:,0]
+    yy_vec = coordinates[:,1]
+    xx = xx_vec.reshape(M,M)
+    yy = yy_vec.reshape(M,M)
+    tvec = np.linspace(0, T, Nt+1)  # shape (Nt+1,)
+    t = tvec[1:]  
+    t3d = t[:, None, None]   # shape (Nt, 1, 1)
+    X3d = xx[None, :, :]      # shape (1, M, M)
+    Y3d = yy[None, :, :]      # shape (1, M, M)
+    def update(frame):
+        ax.clear()
+        ax.plot_surface(xx, yy, soln_time[frame], cmap='viridis')
+        ax.set_zlim(np.min(soln_time), np.max(soln_time))
+        ax.set_title(f'Time step {frame+1}/{Nt}')
+        ax.set_xlabel('x')
+        ax.set_ylabel('y')
+        ax.set_zlabel('solution')
+        return []
+    
+    soln_time = ipmvec[0][:, v2d].reshape((Nt, M, M))
+    # create figure
+    fig = plt.figure(figsize=(8,6))
+    ax = fig.add_subplot(111, projection='3d')
+    # plot initial surface
+    surf = ax.plot_surface(xx, yy, soln_time[0], cmap='viridis')
+    # store FuncAnimation to avoid garbage collection
+    ani = FuncAnimation(fig, update, frames=Nt, interval=100)
+    ani.save("solanay.gif", writer='pillow', fps=10)
+    
+    soln_time = ipmvec[1][:, v2d].reshape((Nt, M, M))
+    # create figure
+    fig = plt.figure(figsize=(8,6))
+    ax = fig.add_subplot(111, projection='3d')
+    # plot initial surface
+    surf = ax.plot_surface(xx, yy, soln_time[0], cmap='viridis')
+    # store FuncAnimation to avoid garbage collection
+    ani = FuncAnimation(fig, update, frames=Nt, interval=100)
+    ani.save("solanau.gif", writer='pillow', fps=10)
+    
+    # break
+
+    x,adj,s,pinf,dinf,mu,ipm_iters,iter_inner = IPM_SQPt(dim_x,Nt,Dt,bs,cs,u_a,u_b,V,y_func,v_func,beta,Mmass,Massbc,Massu,bc,c_NL,x0=xguess,solver='ipgmres',tol_new=.3,
+                                                         alphatype=None,tol=1e-6,restart=500,fix_tol=1e-6,maxiter=24,maxinner=500,vcycl=3)
     # print(np.max(x[Nt*dim_x:]),np.min(x[Nt*dim_x:]))
     print('total inner its:',sum(iter_inner))
     print('avg inner its:',np.mean(iter_inner))
@@ -2213,22 +2291,25 @@ for M in Mvec:
     # xltol = np.load('u.npy')
     # print('solution error',np.linalg.norm(x[:Nt*dim_x]-xltol[:Nt*dim_x])/np.linalg.norm(xltol[:Nt*dim_x]))
 
-    # np.save('sol100new.npy',x)
-    e_fenics = np.zeros(Nt)
-    for k in range(Nt-1):
-    # compute L2 norm of global errorh
-    # using fenics errornorm
-        y_exact_func = yexs[k]
-        y_soln_func.vector()[:] = x[dim_x*k:dim_x*(k+1)]
-        e_fenics[k] = errornorm(y_exact_func, y_soln_func)
+    np.save('solx.npy',x)
+    np.save('soladj.npy',adj)
+    
+    
+    # e_fenics = np.zeros(Nt)
+    # for k in range(Nt-1):
+    # # compute L2 norm of global errorh
+    # # using fenics errornorm
+    #     y_exact_func = yexs[k]
+    #     y_soln_func.vector()[:] = x[dim_x*k:dim_x*(k+1)]
+    #     e_fenics[k] = errornorm(y_exact_func, y_soln_func)
 
-    max_norm2 = np.max(e_fenics)
-    print('Fenics |e|_2 =' , max_norm2)
-    errors.append(max_norm2)
+    # max_norm2 = np.max(e_fenics)
+    # print('Fenics |e|_2 =' , max_norm2)
+    # errors.append(max_norm2)
     
 # fig, ax = plt.subplots(figsize = (8, 5))
 # dx_vec = 1/Mvec
-# ax.plot(dx_vec, errors, label = r'$||e||_2$ Fenics') # fenics 2-norm
+# ax.plot(dx_vec, errors, label = r'$||e||_2$') # fenics 2-norm
 # # ax.plot(dx_vec, e, label = r'$||e||_2 $') # 2-norm
 # ax.plot(dx_vec, dx_vec**2, linestyle = '--', label = r'$\Delta x^2$') # 2e-8
 
@@ -2250,10 +2331,10 @@ from matplotlib.animation import FuncAnimation
 
 # reshape solution to (Nt, M, M)
 # utime_ipopt = x_opt[dim_x*Nt:].reshape((Nt, dim_x))[:, v2d].reshape((Nt, M, M))
-utime_ipm = x[dim_x*Nt:].reshape((Nt, dim_x))[:, v2d].reshape((Nt, M, M))
+utime_ipm = x[:dim_x*Nt].reshape((Nt, dim_x))[:, v2d].reshape((Nt, M, M))
 
 # adjtime_ipopt = info['mult_g'].reshape((Nt, dim_x))[:, v2d].reshape((Nt, M, M))
-# adjtime_ipm = adj.reshape((Nt, dim_x))[:, v2d].reshape((Nt, M, M))
+# 
 
 # adjtime_ipoptfd = info['mult_g'].reshape((Nt, dim_x)).reshape((Nt, M, M))
 
@@ -2272,7 +2353,7 @@ t = tvec[1:]
 t3d = t[:, None, None]   # shape (Nt, 1, 1)
 X3d = xx[None, :, :]      # shape (1, M, M)
 Y3d = yy[None, :, :]      # shape (1, M, M)
-utime_exact = np.clip((np.exp(T) - np.exp(t3d)) * np.cos(np.pi/2 * X3d) * np.cos(np.pi/2 * Y3d),-alpha_bd, alpha_bd)
+# utime_exact = np.clip((np.exp(T) - np.exp(t3d)) * np.cos(np.pi/2 * X3d) * np.cos(np.pi/2 * Y3d),-alpha_bd, alpha_bd)
 # adjtime_exact = beta*(np.exp(T)-np.exp(t3d))*np.cos(np.pi/2*X3d)*np.cos(np.pi/2*Y3d)
 
 # np.save('u9exact.npy',utime_exact)
@@ -2298,8 +2379,35 @@ def update(frame):
 
 # store FuncAnimation to avoid garbage collection
 ani = FuncAnimation(fig, update, frames=Nt, interval=100)
+ani.save("soly.gif", writer='pillow', fps=10)
 
-# ani.save("u100.gif", writer='pillow', fps=10)
+
+soln_time = x[dim_x*Nt:].reshape((Nt, dim_x))[:, v2d].reshape((Nt, M, M))
+# create figure
+fig = plt.figure(figsize=(8,6))
+ax = fig.add_subplot(111, projection='3d')
+
+# plot initial surface
+surf = ax.plot_surface(xx, yy, soln_time[0], cmap='viridis')
+
+# store FuncAnimation to avoid garbage collection
+ani = FuncAnimation(fig, update, frames=Nt, interval=100)
+ani.save("solu.gif", writer='pillow', fps=10)
+
+
+adjtime_ipm = adj.reshape((Nt, dim_x))[:, v2d].reshape((Nt, M, M))
+soln_time = adjtime_ipm
+# create figure
+fig = plt.figure(figsize=(8,6))
+ax = fig.add_subplot(111, projection='3d')
+
+# plot initial surface
+surf = ax.plot_surface(xx, yy, soln_time[0], cmap='viridis')
+
+# store FuncAnimation to avoid garbage collection
+ani = FuncAnimation(fig, update, frames=Nt, interval=100)
+
+ani.save("soladj.gif", writer='pillow', fps=10)
 
 
 # xx_vec = coordinates[:,0]
