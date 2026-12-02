@@ -1658,7 +1658,7 @@ T = 1
 alpha_bd = .9#(np.exp(T)-1)*.5
 u_a = -alpha_bd
 u_b = alpha_bd
-Mvec = np.array([10])
+Mvec = np.array([8,16,32])
 errors = np.zeros((4,Mvec.shape[0]))
 
 gamma1 = 0.3
@@ -1718,7 +1718,7 @@ for i,M in enumerate(Mvec):
     bc_u = DirichletBC(W.sub(0), Constant(0.0), boundaries, 2)
     bc_v = DirichletBC(W.sub(1), Constant(0.0), boundaries, 2)
     
-    print('\nNumber of variables:', Nt*(dimu+2*dim_x),'space 1D:',M,'timesteps:',Nt)
+    print('\nNumber of variables:', Nt*(dimu+4*dim_x),'space 1D:',M,'timesteps:',Nt)
     
     # ------------------------------------------------------------------
     # Matrices
@@ -1854,7 +1854,7 @@ for i,M in enumerate(Mvec):
     
     x,adj,s,pinf,dinf,mu,ipm_iters,iter_inner = IPM_SQPt(dim_x,dimu,Nt,Dt,bs,cs,u_a,u_b,V0,u1,u2,phi1,phi2,beta,
                                                         Msquare,Massu,Massbc,bc_u,bc_v,gamma1,gamma2,eps,u_dofs,v_dofs,primalvec,
-                                                        solver='ipgmres',tol_new=.7, alphatype=None,tol=1e-8,restart=1000,fix_tol=1e-6,maxiter=30,maxinner=500,vcycl=3)
+                                                        solver='ipgmres',tol_new=.6, alphatype=None,tol=1e-8,restart=1000,fix_tol=1e-6,maxiter=30,maxinner=500,vcycl=3)
     # print(np.max(x[Nt*dim_x:]),np.min(x[Nt*dim_x:]))
     print('total inner its:',sum(iter_inner))
     print('avg inner its:',np.mean(iter_inner))
@@ -1862,7 +1862,8 @@ for i,M in enumerate(Mvec):
     # xltol = np.load('u.npy')
     # print('solution error',np.linalg.norm(x[:Nt*dim_x]-xltol[:Nt*dim_x])/np.linalg.norm(xltol[:Nt*dim_x]))
 
-    # np.save('sol100new.npy',x)
+    np.save('solx2conc.npy',x)
+    np.save('soladj2conc.npy',adj)
     
     e_fenics = np.zeros((4,Nt))
     for k in range(Nt-1):
@@ -1939,9 +1940,9 @@ plt.yticks(fontsize = 16)
 ax.legend(loc = 'lower right', fontsize = 12)
 
 plt.tight_layout()
-# plt.savefig('ipm_errnorm.eps')
+plt.savefig('ipm_errnorm_2conc.eps')
 
-plt.show()
+# plt.show()
 
 # from IPython.display import HTML
 from matplotlib.animation import FuncAnimation
