@@ -1,6 +1,8 @@
 # python3 -u ipgmres_time.py
 
 from __future__ import print_function
+
+from sympy import plot
 from fenics import *
 import numpy as np
 import scipy.sparse as sp
@@ -70,6 +72,15 @@ def bu_func(x,t,u):
 
 def buu_func(x,t,u):
     return 12*u**2
+
+# def b_func(x,t,u):
+#     return u*abs(u)**3        # = sign(u)*u**4
+
+# def bu_func(x,t,u):
+#     return 4*abs(u)**3        # = d/du b, now >= 0 for all u
+
+# def buu_func(x,t,u):
+#     return 12*u*abs(u)        # = d²/du² b
 
 def obj(x,c,Q,mu,u_a,u_b,A,b,bmerit=0.0):
     m = A.shape[0]
@@ -1354,27 +1365,43 @@ def IPM_SQPt(dim_x,dimu,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V0,u1,u2,phi1,phi2,beta,
             dadj = lhs[n:] # dual step
             
             
-            condi = dxx[m:]/(u_b-x[m:]) > .5
             
-            dz_uaaff = -z_ua * dxx[m:]/(u - u_a) - z_ua
-            dz_ubaff = z_ub * dxx[m:]/(u_b - u) - z_ub
-            dsaff = np.concatenate((dz_uaaff, dz_ubaff))
-            alpha_xaff,alpha_saff = get_alpha(x,s,dxx,dsaff,m,1.0,u_a,u_b,c,Q,0.0,A,b,alphatype=None)
+            tolcondi = .5
+            dxbx = dxx[m:]/(u_b - x[m:])
+            dxax = dxx[m:]/(x[m:] - u_a)
+            condi = dxax < -tolcondi
+            condi2 = dxbx > tolcondi
+            # # condisum = condi + condi2
+            if condi.sum() > 0:
+                print('condi',condi.sum())
+            #     if len(condilist1) > 0:
+            #         for i, old in enumerate(condilist1):
+            #             overlap = np.sum(condi & old)
+            #             percentage = overlap / np.sum(condi)
+            #             print(f'condi overlap with list {i}: {percentage:.2f}')
+            #     condilist1.append(condi)
+            if condi2.sum() > 0:
+                print('condi2',condi2.sum())
+            
+            # dz_uaaff = -z_ua * dxx[m:]/(u - u_a) - z_ua
+            # dz_ubaff = z_ub * dxx[m:]/(u_b - u) - z_ub
+            # dsaff = np.concatenate((dz_uaaff, dz_ubaff))
+            # alpha_xaff,alpha_saff = get_alpha(x,s,dxx,dsaff,m,1.0,u_a,u_b,c,Q,0.0,A,b,alphatype=None)
             # condi = dxxaff[m:]/(u_b-x[m:]) > .5
-            print('condi',condi.sum())
-            xaff = x + alpha_xaff * dxx
-            # adj = adj + alpha_s * dadj
-            saff = s + alpha_saff * dsaff
+            # print('condi',condi.sum())
+            # xaff = x + alpha_xaff * dxx
+            # # adj = adj + alpha_s * dadj
+            # saff = s + alpha_saff * dsaff
             
-            uaff = xaff[m:]
-            z_uaaff = saff[:n_u]
-            z_ubaff = saff[n_u:]
-            # z_vec = np.concatenate((np.zeros(m), z_ua - z_ub))
+            # uaff = xaff[m:]
+            # z_uaaff = saff[:n_u]
+            # z_ubaff = saff[n_u:]
+            # # z_vec = np.concatenate((np.zeros(m), z_ua - z_ub))
             
-            # xinf = np.linalg.norm(A @ x - b)
-            # sinf = np.linalg.norm(A.T @ adj - z_vec + c + Q @ x)
-            # muold = mu.copy()
-            muaff = ((uaff - u_a).T @ z_uaaff + (u_b - uaff).T @ z_ubaff)/(2*n_u)
+            # # xinf = np.linalg.norm(A @ x - b)
+            # # sinf = np.linalg.norm(A.T @ adj - z_vec + c + Q @ x)
+            # # muold = mu.copy()
+            # muaff = ((uaff - u_a).T @ z_uaaff + (u_b - uaff).T @ z_ubaff)/(2*n_u)
                         
             # Make step
             x = x + alpha_x * dxx
@@ -1439,33 +1466,33 @@ def IPM_SQPt(dim_x,dimu,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V0,u1,u2,phi1,phi2,beta,
             # condi = (x[m:] > u_b-1e-2)
             # if iter > 10:
             #     tolr = 1-.9*(1-tolr)
-            condi = dxx[m:]/(u_b-x[m:]) > .5
+            # condi = dxx[m:]/(u_b-x[m:]) > .5
             
-            dz_uaaff = -z_ua * dxx[m:]/(u - u_a) - z_ua
-            dz_ubaff = z_ub * dxx[m:]/(u_b - u) - z_ub
-            dsaff = np.concatenate((dz_uaaff, dz_ubaff))
-            alpha_xaff = 1.0
-            alpha_saff = get_alpha(x,s,dxx,dsaff,m,1.0,u_a,u_b,c,Q,0.0,A,b,alphatype=None)[1]
-            # alpha_saff = 1.0
-            # condi = dxxaff[m:]/(u_b-x[m:]) > .5
-            condition = ds/s > -.95
-            # print('alpha',alpha_xaff,alpha_saff)
-            # print('condi',condi.sum())
-            # print('condition',condition.sum())
+            # dz_uaaff = -z_ua * dxx[m:]/(u - u_a) - z_ua
+            # dz_ubaff = z_ub * dxx[m:]/(u_b - u) - z_ub
+            # dsaff = np.concatenate((dz_uaaff, dz_ubaff))
+            # alpha_xaff = 1.0
+            # alpha_saff = get_alpha(x,s,dxx,dsaff,m,1.0,u_a,u_b,c,Q,0.0,A,b,alphatype=None)[1]
+            # # alpha_saff = 1.0
+            # # condi = dxxaff[m:]/(u_b-x[m:]) > .5
+            # condition = ds/s > -.95
+            # # print('alpha',alpha_xaff,alpha_saff)
+            # # print('condi',condi.sum())
+            # # print('condition',condition.sum())
             
-            xaff = x + alpha_xaff * dxx
-            saff = s + alpha_saff * dsaff
-            saff[condition] = (s + dsaff)[condition] # full step, u is a the bound so s just needs to be non-zero
+            # xaff = x + alpha_xaff * dxx
+            # saff = s + alpha_saff * dsaff
+            # saff[condition] = (s + dsaff)[condition] # full step, u is a the bound so s just needs to be non-zero
             
-            uaff = xaff[m:]
-            z_uaaff = saff[:n_u]
-            z_ubaff = saff[n_u:]
-            # z_vec = np.concatenate((np.zeros(m), z_ua - z_ub))
+            # uaff = xaff[m:]
+            # z_uaaff = saff[:n_u]
+            # z_ubaff = saff[n_u:]
+            # # z_vec = np.concatenate((np.zeros(m), z_ua - z_ub))
             
-            # xinf = np.linalg.norm(A @ x - b)
-            # sinf = np.linalg.norm(A.T @ adj - z_vec + c + Q @ x)
-            # muold = mu.copy()
-            muaff = ((uaff - u_a).T @ z_uaaff + (u_b - uaff).T @ z_ubaff)/(2*n_u)
+            # # xinf = np.linalg.norm(A @ x - b)
+            # # sinf = np.linalg.norm(A.T @ adj - z_vec + c + Q @ x)
+            # # muold = mu.copy()
+            # muaff = ((uaff - u_a).T @ z_uaaff + (u_b - uaff).T @ z_ubaff)/(2*n_u)
             # print(tolr)
             # print(np.max(x[m:]), np.sum(condi))
             # print('dx',np.min(dxx[m:]/(u_b-x[m:])),np.max(dxx[m:]/(u_b-x[m:])),np.sum(condi))
@@ -1621,7 +1648,7 @@ def IPM_SQPt(dim_x,dimu,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V0,u1,u2,phi1,phi2,beta,
             # sigma depending on the step lengths in the previous iteration.
             # sigma is the reduction in mu
             
-            sigma = max(1 - alpha_x, 1 - alpha_s)**3
+            sigma = max(1 - alpha_x, 1 - alpha_s)#**3
                 
             # print('sigma', sigma)
             # sigma = (muaff/mu)**3
@@ -1654,23 +1681,48 @@ def IPM_SQPt(dim_x,dimu,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V0,u1,u2,phi1,phi2,beta,
 
     return x, adj, s, xinf, sinf, mu, iter, iter_inner
 
+import sys
 
 set_log_level(40)
-beta = 1e-3
-T = 1
-alpha_bd = .9#(np.exp(T)-1)*.5
+beta = 1e-5
+T = 1.0
+# alpha_bd = .7#(np.exp(T)-1)*.5
+alpha_bd = 25.0    # bound on c
 u_a = -alpha_bd
 u_b = alpha_bd
-Mvec = np.array([32])
+Mvec = np.array([sys.argv[1]],dtype=int)
 errors = np.zeros((4,Mvec.shape[0]))
 
-gamma1 = 0.3
+gamma1 = 5.0 # nonlinear coefficient for u,v
 gamma2 = gamma1
-eps = 0.1
+eps = 1.0 # Robin coefficient for v
+# delta = 0.1     # perturbation amplitude in u0
+# from scipy.optimize import brentq
+# k     = brentq(lambda k: k*np.tan(k/2) - eps, 1e-6, 1.5)   # k*tan(k/2) = eps
+# kappa = float(np.sqrt(np.pi**2 + 1))
+
+# beta = 1e-5
+# T = .5
+# # alpha_bd = .7#(np.exp(T)-1)*.5
+# alpha_bd = 4.0    # bound on c
+# u_a = -alpha_bd
+# u_b = alpha_bd
+# Mvec = np.array([sys.argv[1]],dtype=int)
+# errors = np.zeros((4,Mvec.shape[0]))
+
+# gamma1 = 0.3 # nonlinear coefficient for u,v
+# gamma2 = gamma1
+# eps = 0.1 # Robin coefficient for v
+# delta = 0.1     # perturbation amplitude in u0
+# from scipy.optimize import brentq
+# k     = brentq(lambda k: k*np.tan(k/2) - eps, 1e-6, 1.5)   # k*tan(k/2) = eps
+# kappa = float(np.sqrt(np.pi**2 + 1))
+
+
 
 for i,M in enumerate(Mvec):
     dim_x = M**2
-    Nt = 5*M
+    Nt = 8*M
     Dt = T/Nt
 
     # Create mesh and define function space
@@ -1750,9 +1802,19 @@ for i,M in enumerate(Mvec):
     # gradcs = []
 
     tvec = np.linspace(0,T,Nt+1)
-    u0 = Expression('(exp(T)-exp(t))/(exp(T)-1)*1/pi*sin(pi*x[0])*sin(pi*x[1])', element=V0_elt,T=float(T),t=float(tvec[0]))
-    v0 = Expression('(exp(T)-exp(t))/(exp(T)-1)*1/pi*sin(pi*x[0])*sin(pi*x[1])', element=V1_elt,T=float(T),t=float(tvec[0]))
+    # u0 = Expression('(exp(T)-exp(t))/(exp(T)-1)*1/pi*sin(pi*x[0])*sin(pi*x[1])', element=V0_elt,T=float(T),t=float(tvec[0]))
+    # v0 = Expression('(exp(T)-exp(t))/(exp(T)-1)*1/pi*sin(pi*x[0])*sin(pi*x[1])', element=V1_elt,T=float(T),t=float(tvec[0]))
+    # u0 = Expression('0.4*(1 + delta*cos(2*pi*x[0]))*cosh(kappa*(x[0]-0.5))*sin(pi*x[1])', element=V0_elt, delta=delta, kappa=kappa)
+    # v0 = Expression('cos(k*(x[0]-0.5))*sin(pi*x[1])', element=V1_elt, k=float(k))
+    # yhat1 = Expression('0.4*cosh(kappa*(x[0]-0.5))*sin(pi*x[1])', element=V0_elt, kappa=float(np.sqrt(np.pi**2+1)))
+    # yhat2 = Expression('0.5*cos(k*(x[0]-0.5))*sin(pi*x[1])', element=V1_elt, k=float(brentq(lambda k: k*np.tan(k/2)-0.1, 1e-6, 1.5)))
 
+    
+    u0 = Constant(0.0)
+    v0 = Expression('3.0*cos(k*(x[0]-0.5))*sin(pi*x[1])', element=V1_elt, k=1.3065)
+    # plot(u0,mesh=mesh)
+    # plot(v0,mesh=mesh)
+    # plt.show()
     statevec = np.zeros((Nt,2*dim_x))
     adjvec = np.zeros((Nt,2*dim_x))
     ctrlvec = np.zeros((Nt,dimu))
@@ -1785,8 +1847,8 @@ for i,M in enumerate(Mvec):
         # f1 = ut - udd + d1(u_ex,v_ex,gamma1)
         # f2 = vt - vdd + d2(u_ex,v_ex,gamma2)
 
-        f1 = 0.0
-        f2 = 0.0
+        f1 = Constant(0.0)
+        f2 = Constant(0.0)
         
         if j == 1:
             f1 += 1/Dt*u0
@@ -1832,8 +1894,17 @@ for i,M in enumerate(Mvec):
         # yhat2 = -q_t + v_ex - q_xx + np.pi**2*q_ex + d1v_prime(u_ex,v_ex,gamma1)*p_ex + d2v_prime(u_ex,v_ex,gamma2)*q_ex
         # yhat1_bd = bu_func(0.0,0.0,u_ex)*p_ex
         
-        yhat1 = v0
-        yhat2 = u0
+        # yhat1 = v0
+        # yhat2 = Constant(0.0)
+        # yhat1 = Expression('0.8*cosh(kappa*(x[0]-0.5))*exp(-pow((x[1]-(0.5+0.25*sin(2*pi*t/T)))/0.2,2))*sin(pi*x[1])', element=V0_elt, kappa=float(np.sqrt(np.pi**2+1)), T=float(T), t=float(tvec[j]))
+        yhat1 = Expression('0.8*(pow(1-x[0],2)*exp((beta+2)*x[0])*exp(-pow((x[1]-(0.5+0.25*sin(2*pi*t/T)))/0.2,2))*sin(pi*x[1])+pow(x[0],2)*exp((-beta-2)*(x[0]-1))*exp(-pow((x[1]-(0.5-0.25*sin(2*pi*t/T)))/0.2,2))*sin(pi*x[1]))', element=V0_elt, beta=eps, T=float(T), t=float(tvec[j]))
+        # yhat1 = Expression('0.8*(pow(1-x[0],2)*exp((beta+2)*x[0])*exp(-pow((x[1]-(0.5+0.25*sin(2*pi*t/T)))/0.2,2))*pow(sin(pi*x[1]),2)+pow(x[0],2)*exp((-beta-2)*(x[0]-1))*exp(-pow((x[1]-(0.5-0.25*sin(2*pi*t/T)))/0.2,2))*pow(sin(pi*x[1]),2)+pow(sin(pi*x[0]),2)*pow(sin(pi*x[1]),2)*(exp(-(pow(x[0]-(0.3+0.15*cos(2*pi*t/T)),2)+pow(x[1]-(0.3+0.15*sin(2*pi*t/T)),2))/0.01)+exp(-(pow(x[0]-(0.7-0.15*cos(2*pi*t/T)),2)+pow(x[1]-(0.3+0.15*sin(2*pi*t/T)),2))/0.01)+exp(-(pow(x[0]-(0.3-0.15*cos(2*pi*t/T)),2)+pow(x[1]-(0.7-0.15*sin(2*pi*t/T)),2))/0.01)+exp(-(pow(x[0]-(0.7+0.15*cos(2*pi*t/T)),2)+pow(x[1]-(0.7-0.15*sin(2*pi*t/T)),2))/0.01)))', element=V0_elt, beta=eps, T=float(T), t=float(tvec[j]))
+        
+        # if j in [1,10,20,30,40,50,60,70,80,90,100,150,Nt]:
+        #     plot(yhat1,mesh=mesh)
+        #     plt.show()
+        # yhat2 = Expression('0.5*cos(k*(x[0]-0.5))*sin(pi*x[1])', element=V1_elt, k=1.3065)
+        yhat2 = Constant(0.0)
         
         c = [yhat1,yhat2,Constant(0.0)]
             
@@ -1864,16 +1935,66 @@ for i,M in enumerate(Mvec):
     
     x,adj,s,pinf,dinf,mu,ipm_iters,iter_inner = IPM_SQPt(dim_x,dimu,Nt,Dt,bs,cs,u_a,u_b,V0,u1,u2,phi1,phi2,beta,
                                                         Msquare,Massu,Massbc,bc_u,bc_v,gamma1,gamma2,eps,u_dofs,v_dofs,x0=None,
-                                                        solver='ipgmres',tol_new=.6, alphatype=None,tol=1e-8,restart=1000,fix_tol=1e-6,maxiter=30,maxinner=500,vcycl=3)
+                                                        solver=sys.argv[2],tol_new=.6, alphatype=None,tol=1e-5,restart=30,fix_tol=1e-6,maxiter=30,maxinner=500,vcycl=3)
     # print(np.max(x[Nt*dim_x:]),np.min(x[Nt*dim_x:]))
     print('total inner its:',sum(iter_inner))
     print('avg inner its:',np.mean(iter_inner))
     print('norm of solution',np.linalg.norm(x))
+    
+    np.save(f'2concx_M{M}.npy',x)
+    np.save(f'2concadj_M{M}.npy',adj)
+
+Nt_ = Nt
+U = np.zeros((Nt_, M, M)); V = np.zeros((Nt_, M, M)); P = np.zeros((Nt_, M, M)); Q = np.zeros((Nt_, M, M))
+C = np.zeros((Nt_, M, M))
+for k in range(Nt_):
+    blk  = x[2*k*dim_x:2*(k+1)*dim_x]
+    ablk = adj[2*k*dim_x:2*(k+1)*dim_x]
+    U[k] = blk[u_dofs][v2d].reshape(M, M);  V[k] = blk[v_dofs][v2d].reshape(M, M)
+    P[k] = ablk[u_dofs][v2d].reshape(M, M); Q[k] = ablk[v_dofs][v2d].reshape(M, M)
+    c_k = np.zeros(2*dim_x)                                   # mixed-space vector
+    c_k[boundary_dofs] = x[2*dim_x*Nt_ + dimu*k : 2*dim_x*Nt_ + dimu*(k+1)]
+    C[k] = c_k[u_dofs][v2d].reshape(M, M)                     # same extraction as the states
+
+X = coordinates[:, 0].reshape(M, M); Y = coordinates[:, 1].reshape(M, M)
+# Ustar = 0.4*np.cosh(kappa*(X-0.5))*np.sin(np.pi*Y)
+kappa = float(np.sqrt(np.pi**2 + 1))                        # ≈ 3.3037
+# Ustar_t = lambda t: 0.8*np.cosh(kappa*(X-0.5))*np.exp(-((Y-(0.5+0.25*np.sin(2*np.pi*t/T)))/0.2)**2)*np.sin(np.pi*Y)
+ns = dict(x=[X, Y], pow=np.power, exp=np.exp, sin=np.sin, cos=np.cos,
+          tanh=np.tanh, cosh=np.cosh, pi=np.pi, beta=eps, T=T)
+expr = "0.8*(pow(1-x[0],2)*exp((beta+2)*x[0])*exp(-pow((x[1]-(0.5+0.25*sin(2*pi*t/T)))/0.2,2))*sin(pi*x[1])+pow(x[0],2)*exp((-beta-2)*(x[0]-1))*exp(-pow((x[1]-(0.5-0.25*sin(2*pi*t/T)))/0.2,2))*sin(pi*x[1]))"
+Ustar_t = lambda t: eval(expr, {**ns, "t": t})
+
+def side(mask):
+    o = np.argsort(Y[mask]); return C[:, mask][:, o], Y[mask][o]
+C_left, s_left = side(np.isclose(X, 0.0))                     # (Nt, M)
+C_right, s_right = side(np.isclose(X, 1.0))
+
+times = [0, Nt_//4, Nt_//2, Nt_-1]
+umin = min(U[i].min() for i in times); vmin = min(V[i].min() for i in times)
+umax = max(U[i].max() for i in times); vmax = max(V[i].max() for i in times)
+# e = max(np.abs(U[i]-Ustar).max() for i in times)
+e = max(np.abs(U[i]-Ustar_t(tvec[i])).max() for i in times)
+fig, axs = plt.subplots(3, len(times), figsize=(14, 9), constrained_layout=True)
+for j, i in enumerate(times):
+    im0 = axs[0, j].pcolormesh(X, Y, U[i], cmap='viridis', vmin=umin, vmax=umax, shading='gouraud')
+    im1 = axs[1, j].pcolormesh(X, Y, V[i], cmap='viridis', vmin=vmin, vmax=vmax, shading='gouraud')
+    # im2 = axs[2, j].pcolormesh(X, Y, U[i]-Ustar, cmap='RdBu_r', vmin=-e, vmax=e, shading='gouraud')
+    im2 = axs[2, j].pcolormesh(X, Y, U[i]-Ustar_t(tvec[i]), cmap='RdBu_r', vmin=-e, vmax=e, shading='gouraud')
+    axs[0, j].set_title(f't = {tvec[i+1]:.2f}')
+fig.colorbar(im0, ax=axs[0, :], label='u'); fig.colorbar(im1, ax=axs[1, :], label='v'); fig.colorbar(im2, ax=axs[2, :], label='u - u*')
+
+fig2, ax2 = plt.subplots(1, 2, figsize=(10, 4), sharey=True, constrained_layout=True)
+for a, Cs, s, name in zip(ax2, [C_left, C_right], [s_left, s_right], ['x = 0', 'x = 1']):
+    m = a.pcolormesh(tvec[:Nt_], s, Cs.T, cmap='viridis', shading='gouraud'); a.set_title(f'c on {name}'); a.set_xlabel('t')
+ax2[0].set_ylabel('s'); fig2.colorbar(m, ax=ax2, label='c')
+plt.show()
+
     # xltol = np.load('u.npy')
     # print('solution error',np.linalg.norm(x[:Nt*dim_x]-xltol[:Nt*dim_x])/np.linalg.norm(xltol[:Nt*dim_x]))
 
-    np.save('solx2concnew.npy',x)
-    np.save('soladj2concnew.npy',adj)
+    # np.save('solx2concnew.npy',x)
+    # np.save('soladj2concnew.npy',adj)
     
     # e_fenics = np.zeros((4,Nt))
     # for k in range(Nt-1):
@@ -1919,95 +2040,95 @@ for i,M in enumerate(Mvec):
     #     y_soln_func.vector()[:] = adj[2*dim_x*k:2*dim_x*(k+1)][v_dofs]
     #     e_fenics[3,k] = errornorm(q_ex, y_soln_func)
 
-    max_norm2 = np.max(e_fenics[0])
-    print('u |e|_2 =' , max_norm2)
-    errors[0,i] = max_norm2
-    max_norm2 = np.max(e_fenics[1])
-    print('v |e|_2 =' , max_norm2)
-    errors[1,i] = max_norm2
-    max_norm2 = np.max(e_fenics[2])
-    print('p |e|_2 =' , max_norm2)
-    errors[2,i] = max_norm2
-    max_norm2 = np.max(e_fenics[3])
-    print('q |e|_2 =' , max_norm2)
-    errors[3,i] = max_norm2
+    # max_norm2 = np.max(e_fenics[0])
+    # print('u |e|_2 =' , max_norm2)
+    # errors[0,i] = max_norm2
+    # max_norm2 = np.max(e_fenics[1])
+    # print('v |e|_2 =' , max_norm2)
+    # errors[1,i] = max_norm2
+    # max_norm2 = np.max(e_fenics[2])
+    # print('p |e|_2 =' , max_norm2)
+    # errors[2,i] = max_norm2
+    # max_norm2 = np.max(e_fenics[3])
+    # print('q |e|_2 =' , max_norm2)
+    # errors[3,i] = max_norm2
 
-fig, ax = plt.subplots(figsize = (8, 5))
-dx_vec = 1/Mvec
-ax.plot(dx_vec, errors[0], label = r'$||e||_2$ u') # fenics 2-norm
-ax.plot(dx_vec, errors[1], label = r'$||e||_2$ v') # fenics 2-norm
-ax.plot(dx_vec, errors[2], label = r'$||e||_2$ p') # fenics 2-norm
-# ax.plot(dx_vec, errors[3], label = r'$||e||_2$ q') # fenics 2-norm
-# ax.plot(dx_vec, e, label = r'$||e||_2 $') # 2-norm
-ax.plot(dx_vec, dx_vec**2, linestyle = '--', label = r'$\Delta x^2$')
+# fig, ax = plt.subplots(figsize = (8, 5))
+# dx_vec = 1/Mvec
+# ax.plot(dx_vec, errors[0], label = r'$||e||_2$ u') # fenics 2-norm
+# ax.plot(dx_vec, errors[1], label = r'$||e||_2$ v') # fenics 2-norm
+# ax.plot(dx_vec, errors[2], label = r'$||e||_2$ p') # fenics 2-norm
+# # ax.plot(dx_vec, errors[3], label = r'$||e||_2$ q') # fenics 2-norm
+# # ax.plot(dx_vec, e, label = r'$||e||_2 $') # 2-norm
+# ax.plot(dx_vec, dx_vec**2, linestyle = '--', label = r'$\Delta x^2$')
 
-ax.set_xscale('log')
-ax.set_yscale('log')
-ax.set_xlabel(r'$\Delta x$', fontsize = 18)
-ax.set_ylabel('error norm', fontsize = 18)
-plt.xticks(fontsize = 16)
-plt.yticks(fontsize = 16)
-ax.legend(loc = 'lower right', fontsize = 12)
+# ax.set_xscale('log')
+# ax.set_yscale('log')
+# ax.set_xlabel(r'$\Delta x$', fontsize = 18)
+# ax.set_ylabel('error norm', fontsize = 18)
+# plt.xticks(fontsize = 16)
+# plt.yticks(fontsize = 16)
+# ax.legend(loc = 'lower right', fontsize = 12)
 
-plt.tight_layout()
-plt.savefig('ipm_errnorm_2conc.eps')
+# plt.tight_layout()
+# plt.savefig('ipm_errnorm_2conc.eps')
 
 # plt.show()
 
 # from IPython.display import HTML
-from matplotlib.animation import FuncAnimation
+# from matplotlib.animation import FuncAnimation
 
-# reshape solution to (Nt, M, M)
-# utime_ipopt = x_opt[dim_x*Nt:].reshape((Nt, dim_x))[:, v2d].reshape((Nt, M, M))
-utime_ipm = np.zeros((Nt,dim_x))
-boundary_dofs = DirichletBC(V0, Constant(0.0), "near(x[0],0) || near(x[0],1)").get_boundary_values()
-boundary_dofs = np.array(list(boundary_dofs.keys()), dtype=int)
-utime_ipm[:,boundary_dofs] = x[2*dim_x*Nt:].reshape((Nt, dimu))
-utime_ipm = utime_ipm[:, v2d].reshape((Nt, M, M))
+# # reshape solution to (Nt, M, M)
+# # utime_ipopt = x_opt[dim_x*Nt:].reshape((Nt, dim_x))[:, v2d].reshape((Nt, M, M))
+# utime_ipm = np.zeros((Nt,dim_x))
+# boundary_dofs = DirichletBC(V0, Constant(0.0), "near(x[0],0) || near(x[0],1)").get_boundary_values()
+# boundary_dofs = np.array(list(boundary_dofs.keys()), dtype=int)
+# utime_ipm[:,boundary_dofs] = x[2*dim_x*Nt:].reshape((Nt, dimu))
+# utime_ipm = utime_ipm[:, v2d].reshape((Nt, M, M))
 
-# adjtime_ipopt = info['mult_g'].reshape((Nt, dim_x))[:, v2d].reshape((Nt, M, M))
-# adjtime_ipm = adj.reshape((Nt, dim_x))[:, v2d].reshape((Nt, M, M))
+# # adjtime_ipopt = info['mult_g'].reshape((Nt, dim_x))[:, v2d].reshape((Nt, M, M))
+# # adjtime_ipm = adj.reshape((Nt, dim_x))[:, v2d].reshape((Nt, M, M))
 
-# adjtime_ipoptfd = info['mult_g'].reshape((Nt, dim_x)).reshape((Nt, M, M))
+# # adjtime_ipoptfd = info['mult_g'].reshape((Nt, dim_x)).reshape((Nt, M, M))
 
-# grid
-xx_vec = coordinates[:,0]
-yy_vec = coordinates[:,1]
-# x = np.linspace(-L, 3*L, M)
-# y = np.linspace(-L, 3*L, M)
-# X_grid, Y_grid = np.meshgrid(xx, yy)
-xx = xx_vec.reshape(M,M)
-yy = yy_vec.reshape(M,M)
+# # grid
+# xx_vec = coordinates[:,0]
+# yy_vec = coordinates[:,1]
+# # x = np.linspace(-L, 3*L, M)
+# # y = np.linspace(-L, 3*L, M)
+# # X_grid, Y_grid = np.meshgrid(xx, yy)
+# xx = xx_vec.reshape(M,M)
+# yy = yy_vec.reshape(M,M)
 
-# y_exact_mat = (2/(np.pi**2)*np.exp(T) - 2/(np.pi**2 + 2)*np.exp(t3d)) * np.cos(np.pi/2 * X3d) * np.cos(np.pi/2 * Y3d)
-tvec = np.linspace(0, T, Nt+1)  # shape (Nt+1,)
-t = tvec[1:]  
-t3d = t[:, None, None]   # shape (Nt, 1, 1)
-X3d = xx[None, :, :]      # shape (1, M, M)
-Y3d = yy[None, :, :]      # shape (1, M, M)
-utime_exact = np.clip((np.exp(T) - np.exp(t3d)) * np.cos(np.pi/2 * X3d) * np.cos(np.pi/2 * Y3d),-alpha_bd, alpha_bd)
-# adjtime_exact = beta*(np.exp(T)-np.exp(t3d))*np.cos(np.pi/2*X3d)*np.cos(np.pi/2*Y3d)
+# # y_exact_mat = (2/(np.pi**2)*np.exp(T) - 2/(np.pi**2 + 2)*np.exp(t3d)) * np.cos(np.pi/2 * X3d) * np.cos(np.pi/2 * Y3d)
+# tvec = np.linspace(0, T, Nt+1)  # shape (Nt+1,)
+# t = tvec[1:]  
+# t3d = t[:, None, None]   # shape (Nt, 1, 1)
+# X3d = xx[None, :, :]      # shape (1, M, M)
+# Y3d = yy[None, :, :]      # shape (1, M, M)
+# utime_exact = np.clip((np.exp(T) - np.exp(t3d)) * np.cos(np.pi/2 * X3d) * np.cos(np.pi/2 * Y3d),-alpha_bd, alpha_bd)
+# # adjtime_exact = beta*(np.exp(T)-np.exp(t3d))*np.cos(np.pi/2*X3d)*np.cos(np.pi/2*Y3d)
 
-# np.save('u9exact.npy',utime_exact)
-soln_time = utime_ipm
+# # np.save('u9exact.npy',utime_exact)
+# soln_time = utime_ipm
 
 
-# create figure
-# fig = plt.figure(figsize=(8,6))
-# ax = fig.add_subplot(111, projection='3d')
+# # create figure
+# # fig = plt.figure(figsize=(8,6))
+# # ax = fig.add_subplot(111, projection='3d')
 
-# plot initial surface
-# surf = ax.plot_surface(xx, yy, soln_time[0], cmap='viridis')
+# # plot initial surface
+# # surf = ax.plot_surface(xx, yy, soln_time[0], cmap='viridis')
 
-def update(frame):
-    ax.clear()
-    ax.plot_surface(xx, yy, soln_time[frame], cmap='viridis')
-    ax.set_zlim(np.min(soln_time), np.max(soln_time))
-    ax.set_title(f'Time step {frame+1}/{Nt}')
-    ax.set_xlabel('x')
-    ax.set_ylabel('y')
-    ax.set_zlabel('solution')
-    return []
+# def update(frame):
+#     ax.clear()
+#     ax.plot_surface(xx, yy, soln_time[frame], cmap='viridis')
+#     ax.set_zlim(np.min(soln_time), np.max(soln_time))
+#     ax.set_title(f'Time step {frame+1}/{Nt}')
+#     ax.set_xlabel('x')
+#     ax.set_ylabel('y')
+#     ax.set_zlabel('solution')
+#     return []
 
 # store FuncAnimation to avoid garbage collection
 # ani = FuncAnimation(fig, update, frames=Nt, interval=100)
@@ -2016,27 +2137,27 @@ def update(frame):
 
 
 
-k = 10
+# k = 10
 
-y_ipm = x[2*k*dim_x:2*(k+1)*dim_x][v_dofs][v2d]
-u_ipm = np.zeros(dim_x)
-u_ipm[boundary_dofs] = x[2*dim_x*Nt+dimu*k:2*dim_x*Nt+dimu*(k+1)]
-adj_ipm = adj[2*k*dim_x:2*(k+1)*dim_x][v_dofs][v2d]
+# y_ipm = x[2*k*dim_x:2*(k+1)*dim_x][u_dofs][v2d]
+# u_ipm = np.zeros(dim_x)
+# u_ipm[boundary_dofs] = x[2*dim_x*Nt+dimu*k:2*dim_x*Nt+dimu*(k+1)]
+# adj_ipm = adj[2*k*dim_x:2*(k+1)*dim_x][u_dofs][v2d]
 
-YY = y_ipm.reshape(M,M)
-UU = u_ipm[v2d].reshape(M,M)
-PP = adj_ipm.reshape(M,M)
+# YY = y_ipm.reshape(M,M)
+# UU = u_ipm[v2d].reshape(M,M)
+# PP = adj_ipm.reshape(M,M)
 
-u_exact = np.zeros(dim_x)
-bdy = d2v[boundary_dofs]
-y_exact = 1/np.pi*(np.exp(T)-np.exp(tvec[k+1]))/(np.exp(T)-1)*np.sin(np.pi*xx_vec)*np.sin(np.pi*yy_vec)
-u_exact[bdy] = np.clip(-(np.exp(T)-np.exp(tvec[k+1]))/(np.exp(T)-1)*np.sin(np.pi*yy_vec[bdy]),-alpha_bd,alpha_bd)
-# adj_exact = -beta*(np.exp(T)-np.exp(tvec[k+1]))/(np.exp(T)-1)*np.sin(np.pi*yy_vec)
-adj_exact = (np.exp(T)-np.exp(tvec[k+1]))/(np.exp(T)-1)*(1 + eps*xx_vec - eps*xx_vec**2)*np.sin(np.pi*yy_vec)
+# u_exact = np.zeros(dim_x)
+# bdy = d2v[boundary_dofs]
+# y_exact = 1/np.pi*(np.exp(T)-np.exp(tvec[k+1]))/(np.exp(T)-1)*np.sin(np.pi*xx_vec)*np.sin(np.pi*yy_vec)
+# u_exact[bdy] = np.clip(-(np.exp(T)-np.exp(tvec[k+1]))/(np.exp(T)-1)*np.sin(np.pi*yy_vec[bdy]),-alpha_bd,alpha_bd)
+# # adj_exact = -beta*(np.exp(T)-np.exp(tvec[k+1]))/(np.exp(T)-1)*np.sin(np.pi*yy_vec)
+# adj_exact = (np.exp(T)-np.exp(tvec[k+1]))/(np.exp(T)-1)*(1 + eps*xx_vec - eps*xx_vec**2)*np.sin(np.pi*yy_vec)
 
-YYex = y_exact.reshape(M,M)
-UUex = u_exact.reshape(M,M)
-PPex = adj_exact.reshape(M,M)
+# YYex = y_exact.reshape(M,M)
+# UUex = u_exact.reshape(M,M)
+# PPex = adj_exact.reshape(M,M)
 
 # fig = plt.figure(figsize = (15, 15))
 # plt.title('Top: IPM solution, Middle: IPOPT solution, Bottom: Exact solution', fontsize=16)
@@ -2055,65 +2176,74 @@ PPex = adj_exact.reshape(M,M)
 # ax.plot_surface(xx, yy, PPex, cmap = cm.RdBu, linewidth = 0.5, edgecolors = 'k')
 # plt.show()
 
-fig = plt.figure(figsize=(15, 10))
-fig.suptitle('Computed (top) vs exact (bottom) solution')
+# fig = plt.figure(figsize=(15, 10))
+# fig.suptitle('Computed u (top) and v (bottom) solution')
 
-# Y
-ax = fig.add_subplot(231)
-im1 = ax.imshow(YY, cmap='RdBu', origin='lower',
-                extent=[xx.min(), xx.max(), yy.min(), yy.max()],
-                aspect='auto')
-ax.set_title('State y')
-ax.set_xlabel('x')
-ax.set_ylabel('y')
-fig.colorbar(im1, ax=ax)
+# # Y
+# ax = fig.add_subplot(231)
+# im1 = ax.imshow(YY, origin='lower',
+#                 extent=[xx.min(), xx.max(), yy.min(), yy.max()],
+#                 aspect='auto')
+# ax.set_title('State u')
+# ax.set_xlabel('x')
+# ax.set_ylabel('y')
+# fig.colorbar(im1, ax=ax)
 
-# U
-ax = fig.add_subplot(232)
-im2 = ax.imshow(UU, cmap='RdBu', origin='lower',
-                extent=[xx.min(), xx.max(), yy.min(), yy.max()],
-                aspect='auto')
-ax.set_title('Control u')
-ax.set_xlabel('x')
-ax.set_ylabel('y')
-fig.colorbar(im2, ax=ax)
+# # U
+# ax = fig.add_subplot(232)
+# im2 = ax.imshow(UU, origin='lower',
+#                 extent=[xx.min(), xx.max(), yy.min(), yy.max()],
+#                 aspect='auto')
+# ax.set_title('Control c')
+# ax.set_xlabel('x')
+# ax.set_ylabel('y')
+# fig.colorbar(im2, ax=ax)
 
-# P
-ax = fig.add_subplot(233)
-im3 = ax.imshow(PP, cmap='RdBu', origin='lower',
-                extent=[xx.min(), xx.max(), yy.min(), yy.max()],
-                aspect='auto')
-ax.set_title('Adjoint p')
-ax.set_xlabel('x')
-ax.set_ylabel('y')
-fig.colorbar(im3, ax=ax)
+# # P
+# ax = fig.add_subplot(233)
+# im3 = ax.imshow(PP, origin='lower',
+#                 extent=[xx.min(), xx.max(), yy.min(), yy.max()],
+#                 aspect='auto')
+# ax.set_title('Adjoint p')
+# ax.set_xlabel('x')
+# ax.set_ylabel('y')
+# fig.colorbar(im3, ax=ax)
 
-ax = fig.add_subplot(234)
-im4 = ax.imshow(YYex, cmap='RdBu', origin='lower',
-                extent=[xx.min(), xx.max(), yy.min(), yy.max()],
-                aspect='auto')
-ax.set_title('Exact y')
-ax.set_xlabel('x')
-ax.set_ylabel('y')
-fig.colorbar(im4, ax=ax)
+# y_ipm = x[2*k*dim_x:2*(k+1)*dim_x][v_dofs][v2d]
+# # u_ipm = np.zeros(dim_x)
+# # u_ipm[boundary_dofs] = x[2*dim_x*Nt+dimu*k:2*dim_x*Nt+dimu*(k+1)]
+# adj_ipm = adj[2*k*dim_x:2*(k+1)*dim_x][v_dofs][v2d]
 
-ax = fig.add_subplot(235)
-im5 = ax.imshow(UUex, cmap='RdBu', origin='lower',
-                extent=[xx.min(), xx.max(), yy.min(), yy.max()],
-                aspect='auto')
-ax.set_title('Control u')
-ax.set_xlabel('x')
-ax.set_ylabel('y')
-fig.colorbar(im5, ax=ax)
+# YY = y_ipm.reshape(M,M)
+# # UU = u_ipm[v2d].reshape(M,M)
+# PP = adj_ipm.reshape(M,M)
 
-ax = fig.add_subplot(236)
-im6 = ax.imshow(PPex, cmap='RdBu', origin='lower',
-                extent=[xx.min(), xx.max(), yy.min(), yy.max()],
-                aspect='auto')
-ax.set_title('Adjoint p')
-ax.set_xlabel('x')
-ax.set_ylabel('y')
-fig.colorbar(im6, ax=ax)
+# ax = fig.add_subplot(234)
+# im4 = ax.imshow(YY, origin='lower',
+#                 extent=[xx.min(), xx.max(), yy.min(), yy.max()],
+#                 aspect='auto')
+# ax.set_title('State v')
+# ax.set_xlabel('x')
+# ax.set_ylabel('y')
+# fig.colorbar(im4, ax=ax)
 
-plt.tight_layout()
-plt.show()
+# # ax = fig.add_subplot(235)
+# # im5 = ax.imshow(UU, origin='lower',
+# #                 extent=[xx.min(), xx.max(), yy.min(), yy.max()],
+# #                 aspect='auto')
+# # ax.set_title('Control u')
+# # ax.set_xlabel('x')
+# # ax.set_ylabel('y')
+# # fig.colorbar(im5, ax=ax)
+
+# ax = fig.add_subplot(236)
+# im6 = ax.imshow(PP, origin='lower',
+#                 extent=[xx.min(), xx.max(), yy.min(), yy.max()],
+#                 aspect='auto')
+# ax.set_title('Adjoint q')
+# ax.set_xlabel('x')
+# ax.set_ylabel('y')
+# fig.colorbar(im6, ax=ax)
+
+# plt.tight_layout()
+# plt.show()

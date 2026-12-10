@@ -1,0 +1,11 @@
+/tmp/tmp5phrnc_u/dolfin_expression_48d024f6d16ab880f3bc550cfefac82c.cpp: In member function 'virtual void dolfin::dolfin_expression_48d024f6d16ab880f3bc550cfefac82c::eval(Eigen::Ref<Eigen::Matrix<double, -1, 1> >, Eigen::Ref<const Eigen::Matrix<double, -1, 1> >) const':
+/tmp/tmp5phrnc_u/dolfin_expression_48d024f6d16ab880f3bc550cfefac82c.cpp:64:235: error: expected ';' before numeric constant
+   64 |           values[0] = 0.4*(pow(1-x[0],2)*exp((beta+2)*x[0])*exp(-pow((x[1]-(0.5+0.25*sin(2*pi*t/T)))/0.2,2))*pow(sin(pi*x[1]),2)+pow(x[0],2)*exp((-beta-2)*(x[0]-1))*exp(-pow((x[1]-(0.5-0.25*sin(2*pi*t/T)))/0.2,2))*pow(sin(pi*x[1]),2))0.4*(pow(1-x[1],2)*exp((beta+2)*x[1])*exp(-pow((x[0]-(0.5+0.25*sin(2*pi*t/T)))/0.2,2))*pow(sin(pi*x[0]),2)+pow(x[1],2)*exp((-beta-2)*(x[1]-1))*exp(-pow((x[0]-(0.5-0.25*sin(2*pi*t/T)))/0.2,2))*pow(sin(pi*x[0]),2));
+      |                                                                                                                                                                                                                                           ^~~
+/tmp/tmp5phrnc_u/dolfin_expression_48d024f6d16ab880f3bc550cfefac82c.cpp: In member function 'virtual double dolfin::dolfin_expression_48d024f6d16ab880f3bc550cfefac82c::get_property(std::string) const':
+/tmp/tmp5phrnc_u/dolfin_expression_48d024f6d16ab880f3bc550cfefac82c.cpp:76:11: warning: this 'if' clause does not guard... [-Wmisleading-indentation]
+   76 |           if (name == "beta") return beta;          if (name == "T") return T;          if (name == "t") return t;
+      |           ^~
+/tmp/tmp5phrnc_u/dolfin_expression_48d024f6d16ab880f3bc550cfefac82c.cpp:76:53: note: ...this statement, but the latter is misleadingly indented as if it were guarded by the 'if'
+   76 |           if (name == "beta") return beta;          if (name == "T") return T;          if (name == "t") return t;
+      |                                                     ^~

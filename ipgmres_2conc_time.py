@@ -1655,7 +1655,7 @@ def IPM_SQPt(dim_x,dimu,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V0,u1,u2,phi1,phi2,beta,
 set_log_level(40)
 beta = 1e-3
 T = 1
-alpha_bd = .9#(np.exp(T)-1)*.5
+alpha_bd = .7#(np.exp(T)-1)*.5
 u_a = -alpha_bd
 u_b = alpha_bd
 Mvec = np.array([8,16,32])

@@ -824,60 +824,36 @@ def inv_B1T(nt,dim_x,Kmats,D_t,onto,vcyc):
         # sol[i] = spla.spsolve(Kmats[i],onto[i] + D_t @ sol[i+1])
         sol[i] = Kmats[i].solve(onto[i] + D_t @ sol[i+1], tol = 0.0, maxiter = vcyc, cycle='V')
     return sol.flatten()
-
-def chebyshev_semi_iteration_sparse(M, vec_in, Iter, lmax):
+def chebsemi(M, vec_in, Iter, lmin, lmax):
     """
-    Chebyshev Semi-Iteration (sparse version)
+    Chebyshev semi-iteration for M x = vec_in, preconditioned by diag(M).
 
-    Parameters
-    ----------
-    M : scipy.sparse matrix (CSR/CSC recommended)
-        Sparse square matrix (block diagonal / near diagonal)
-    vec_in : ndarray
-        Right-hand side vector
-    Iter : int
-        Number of iterations
-    lmax : float
-        Estimate of maximum eigenvalue
-
-    Returns
-    -------
-    ndarray
-        Approximate solution
+    lmin, lmax : bounds on the eigenvalues of diag(M)^{-1} M
     """
-
-    # Ensure efficient format
-    if not sp.isspmatrix_csr(M) and not sp.isspmatrix_csc(M):
+    if not (sp.isspmatrix_csr(M) or sp.isspmatrix_csc(M)):
         M = M.tocsr()
 
     ymid = np.zeros_like(vec_in)
     yold = np.zeros_like(vec_in)
     omega = 0.0
 
-    lmin = 2.0 - lmax
+    theta = 0.5 * (lmin + lmax)
     rho = (lmax - lmin) / (lmax + lmin)
 
-    # Extract diagonal efficiently (does NOT densify matrix)
-    Md = M.diagonal()
-    Md = ((lmin + lmax) / 2.0) * Md
+    Md = theta * M.diagonal()
 
     for k in range(1, Iter + 1):
-
-        if k == 2:
+        if k == 1:
+            omega = 1.0
+        elif k == 2:
             omega = 1.0 / (1.0 - rho**2 / 2.0)
         else:
-            omega = 1.0 / (1.0 - (omega * rho**2) / 4.0)
+            omega = 1.0 / (1.0 - omega * rho**2 / 4.0)
 
-        # Sparse matvec
         r = vec_in - M.dot(ymid)
-
-        # Elementwise diagonal preconditioner
         z = r / Md
-
         ynew = omega * (z + ymid - yold) + yold
-
-        yold = ymid
-        ymid = ynew
+        yold, ymid = ymid, ynew
 
     return ymid
 
@@ -905,7 +881,7 @@ def prec_new(b,A1,A2,B1,B2,nt,dim_x,Kmats,D_t,vcyc):
     b2 = b[m:n+m]
     b3 = b[n+m:]
     
-    # x2 = chebyshev_semi_iteration_sparse(A2,b2,Iter=1,lmax=1)
+    # x2 = chebsemi(A2,b2,Iter=1,lmin=.5,lmax=2.0)
     # y = -b3 + B2 @ x2
     # z = inv_B1(nt,dim_x,Kmats,D_t,b1-y,vcyc)
     # x3 = inv_B1T(nt,dim_x,Kmats,D_t,y+B1@z,vcyc)
@@ -919,7 +895,7 @@ def prec_new(b,A1,A2,B1,B2,nt,dim_x,Kmats,D_t,vcyc):
     xx[n+m:] = inv_B1T(nt,dim_x,Kmats,D_t,b1 - A1 @ xx[:m],vcyc)
     # x2 = spla.spsolve(A2,b2 - B2.T @ y3)
     
-    xx[m:n+m] = chebyshev_semi_iteration_sparse(A2, b2 - B2.T @ xx[n+m:], Iter=3, lmax=1)
+    xx[m:n+m] = chebsemi(A2, b2-B2.T@xx[n+m:], Iter=3, lmin=.5, lmax=2.0)
     # z1 = inv_B1(nt,dim_x,Kmats,D_t,B2 @ x2,vcyc)
     # x1 = y1 - z1
     # z2 = inv_B1T(nt,dim_x,Kmats,D_t,A1 @ z1,vcyc)
@@ -972,6 +948,68 @@ def Large_LinOpt(S, dim_x,nt,dt,D_t,Kmats,J,Q11s,Q22,Thetavec):
     op[2*dim+n*dim_x:2*dim+(n+1)*dim_x] = -D_t @ (S[(n-1)*dim_x:n*dim_x]) + Kmats[n] @ (S[n*dim_x:(n+1)*dim_x]) + J @ (S[dim+n*dim_x:dim+(n+1)*dim_x])
     
     return op
+
+def Large_LinOptalt(S, dim_x,nt,D_t,Kmats,J,Q11s,Q22,Thetavec,ukeep,Jl): # ukeep should be ~condi
+    op = Large_LinOpt(S, dim_x,nt,D_t,Kmats,J,Q11s,Q22,Thetavec)
+    dimu = np.sum(ukeep)
+    dim = nt*dim_x
+    opnew = np.zeros(dimu+2*dim)
+    opnew[:dim] = op[:dim]
+    opnew[dim:dim+dimu] = op[dim:2*dim][ukeep]
+    opnew[dim+dimu:] = op[2*dim:] - Jl[~ukeep]@(S[dim:2*dim][~ukeep])
+    return opnew
+
+
+# def Large_LinOptalt(S, dim_x,dimu,ukeep,nt,D_t,Kmats,J,Q11s,Q22,Thetavec): ## ------------- abandon
+#     # define dimensions
+#     # dim_x has to be 2*M^2
+#     dim = nt*dim_x
+#     dimut = np.sum(ukeep)
+#     # dimut = nt*dimu
+    
+#     # linear operator
+#     op = np.zeros(dimut+2*dim)
+    
+#     # ----------------------------- first timestep ------------------------------------
+
+#     n = 0
+#     dimu = np.sum(ukeep[n*dim_x:(n+1)*dim_x]) # need to save ukeep for each timestep so that at the next ipm iteration we can use the correct dimu for each timestep
+#     Theta = sp.diags(Thetavec[n*dimu:(n+1)*dimu])
+    
+#     # top blocks
+#     op[n*dim_x:(n+1)*dim_x] = Q11s[n] @ S[n*dim_x:(n+1)*dim_x] + Kmats[n].T @ (S[dim+dimut+n*dim_x:dim+dimut+(n+1)*dim_x]) - D_t.T @ (S[dim+dimut+(n+1)*dim_x:dim+dimut+(n+2)*dim_x])
+#     # middle blocks
+#     op[dim+n*dimu:dim+(n+1)*dimu] = (Q22 + Theta) @ S[dim+n*dimu:dim+(n+1)*dimu] + J.T @ (S[dim+dimut+n*dim_x:dim+dimut+(n+1)*dim_x])
+#     # bottom blocks
+#     op[dim+dimut+n*dim_x:dim+dimut+(n+1)*dim_x] = Kmats[n] @ (S[n*dim_x:(n+1)*dim_x]) + J @ (S[dim+n*dimu:dim+(n+1)*dimu])
+    
+#     # ------------------------------- loop over N -------------------------------------
+
+#     for n in range(1,nt-1):
+#         dimu = np.sum(ukeep[n*dim_x:(n+1)*dim_x])  # find out if i can just remove elements from Ax after assembly
+#         Theta = sp.diags(Thetavec[n*dimu:(n+1)*dimu])
+        
+#         # top blocks
+#         op[n*dim_x:(n+1)*dim_x] = Q11s[n] @ S[n*dim_x:(n+1)*dim_x] + Kmats[n].T @ (S[dim+dimut+n*dim_x:dim+dimut+(n+1)*dim_x]) - D_t.T @ (S[dim+dimut+(n+1)*dim_x:dim+dimut+(n+2)*dim_x])
+#         # middle blocks
+#         op[dim+n*dimu:dim+(n+1)*dimu] = (Q22 + Theta) @ S[dim+n*dimu:dim+(n+1)*dimu] + J.T @ (S[dim+dimut+n*dim_x:dim+dimut+(n+1)*dim_x])
+#         # bottom blocks
+#         op[dim+dimut+n*dim_x:dim+dimut+(n+1)*dim_x] = -D_t @ (S[(n-1)*dim_x:n*dim_x]) + Kmats[n] @ (S[n*dim_x:(n+1)*dim_x]) + J @ (S[dim+n*dimu:dim+(n+1)*dimu])
+    
+#     # ---------------------------- final timestep --------------------------------------
+
+#     n = nt-1
+#     dimu = np.sum(ukeep[n*dim_x:(n+1)*dim_x])
+#     Theta = sp.diags(Thetavec[n*dimu:(n+1)*dimu])
+    
+#     # top blocks
+#     op[n*dim_x:(n+1)*dim_x] = Q11s[n] @ S[n*dim_x:(n+1)*dim_x] + Kmats[n].T @ (S[dim+dimut+n*dim_x:dim+dimut+(n+1)*dim_x])
+#     # middle blocks
+#     op[dim+n*dimu:dim+(n+1)*dimu] = (.5*Q22 + Theta) @ S[dim+n*dimu:dim+(n+1)*dimu] + J.T @ S[dim+dimut+n*dim_x:dim+dimut+(n+1)*dim_x]
+#     # bottom blocks
+#     op[dim+dimut+n*dim_x:dim+dimut+(n+1)*dim_x] = -D_t @ (S[(n-1)*dim_x:n*dim_x]) + Kmats[n] @ (S[n*dim_x:(n+1)*dim_x]) + J @ S[dim+n*dimu:dim+(n+1)*dimu]
+    
+#     return op
 
 def _update_SQPt(n,nt,dt,y_,adj_,f_hat_0,y_hat_0,funcspace,y,v,bc,c_NL):
 
@@ -1088,6 +1126,12 @@ def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass0,Mass
     condi = np.zeros(m,dtype=bool)
     Massu = Massu0
     Mass = Mass0
+    
+    condilist1 = []
+    condilist2 = []
+    tolcondis = [.475,.465,.545,.595,.6,.65,.7,.75,.8,.85,.9,.95]
+    msmall = m
+    condi2 = np.zeros(m,dtype=bool)
 
     while iter < maxiter:
         iter = iter + 1
@@ -1159,11 +1203,36 @@ def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass0,Mass
         linop_A = lambda S: Large_LinOpt(S, dim_x,nt,dt,D_t,Kmats,J,Q11s,Q22t,Thetavec)
         curlA = spla.LinearOperator((3*m,3*m), linop_A)
         
+        
+        # smaller 
+        # msmall = (~condi2).sum()
+        # xalt = np.concatenate((x[:m], x[m:][~condi2]))
+        # ualt = x[m:][~condi2]
+        # z_uaalt = s[:m][~condi2]
+        # z_ubalt = s[m:][~condi2]
+        # z_vecalt = np.concatenate((np.zeros(m), z_uaalt - z_ubalt)) # check use
+        # Qalt = sp.block_diag([Q11,sp.csr_matrix(Q22)[~condi2][:,~condi2]])
+        # Jlalt = sp.kron(sp.diags([1.0],shape=(nt,nt)), J, format='csr')[:,~condi2]
+        # Aalt = sp.hstack([At,Jlalt])
+        # calt = np.concatenate((c[:m], c[m:][~condi2]))
+        # rhs_bndsalt = mu*np.concatenate((np.zeros(m), (1/(ualt - u_a) - 1/(u_b - ualt))))
+        # rhsalt = np.concatenate((-calt - Aalt.T @ adj - Qalt @ xalt + rhs_bndsalt, b - Aalt @ xalt))
+        # Thetavecalt = z_uaalt/(ualt - u_a) + z_ubalt/(u_b - ualt)
+        # Thetaalt = sp.diags(Thetavecalt)
+        # linop_Aalt = lambda S: Large_LinOptalt(S, dim_x,nt,dt,D_t,Kmats,J,Q11s,Q22t,Thetavecalt)
+        # curlAalt = spla.LinearOperator((2*m+msmall,2*m+msmall), linop_Aalt)
+        
+        
         if tolmax and tol0 is not None:
             vartol = max(tolmax,mu/mu0*tol0)
             fix_tol = vartol
             
         if solver == 'ipgmres':
+            
+            # r_Palt = -(Aalt @ xalt - b)
+            # r_Dalt = -(Aalt.T @ adj - z_vecalt + calt + Qalt @ xalt)
+            # r_mualt = np.concatenate((mu - z_uaalt*(ualt - u_a),mu - z_ubalt*(u_b - ualt)))
+            # theta_invalt = np.concatenate((z_uaalt/(ualt - u_a), z_ubalt/(u_b - ualt)))
             
             r_P = -(A @ x - b)
             r_D = -(A.T @ adj - z_vec + c + Q @ x)
@@ -1178,6 +1247,9 @@ def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass0,Mass
             Pnew = lambda y: prec_new(y,Q11,Q22+Theta,At,Jl,nt,dim_x,mls,D_t,vcyc=vcycl)
             P = spla.LinearOperator((3*m,3*m), Pnew)
             
+            # Pnewalt = lambda y: prec_new(y,Q11,Q22+Theta,At,Jl,nt,dim_x,mls,D_t,vcyc=vcycl)
+            # P = spla.LinearOperator((3*m,3*m), Pnew)
+            
             lhs, ds, p_inf, d_inf, mu1, alpha_x, alpha_s,itn = ipgmres(curlA,rhs, A,Q,Q11,Q22,At,Jl,Theta,b,theta_inv,r_P,r_D,r_mu,
                 x,s,rho,u_a,u_b,c,mu,sigmamin,sigmamax,tol_new,alphatype,M=P, rtol=fix_tol,restart=restart,maxiter=maxinner)
             # print(np.linalg.norm(lhs))
@@ -1188,14 +1260,41 @@ def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass0,Mass
             dadj = lhs[n:] # dual step
             
             ## Mu affine step --------------------------------------------------------------
-            
+            tolcondi = tolcondis[len(condilist2)]
             dxbx = dxx[m:]/(u_b - x[m:])
             dxax = dxx[m:]/(x[m:] - u_a)
-            condi = dxax < -.5
-            condi2 = dxbx > .5
-            condisum = condi + condi2
-            print('condi',condi.sum(),condi2.sum())
-            print(x[m:][condi],x[m:][condi2])
+            condi = dxax < -tolcondi
+            condi2 = dxbx > tolcondi
+            # # condisum = condi + condi2
+            if condi.sum() > 0:
+                print('condi',condi.sum())
+            #     if len(condilist1) > 0:
+            #         for i, old in enumerate(condilist1):
+            #             overlap = np.sum(condi & old)
+            #             percentage = overlap / np.sum(condi)
+            #             print(f'condi overlap with list {i}: {percentage:.2f}')
+            #     condilist1.append(condi)
+            if condi2.sum() > 0:
+                print('condi2',condi2.sum())
+            #     if len(condilist2) > 0:
+            #         for i, old in enumerate(condilist2):
+            #             # print('old',np.where(old)[0])
+            #             # print('new',np.where(condi2)[0])
+            #             # overlap = np.sum(condi2 & old)
+            #             # percentage =  #/ np.sum(condi2)
+            #             print('condi2 overlap with prev list:',i, np.sum(condi2 & old))
+            #     condilist2.append(condi2)
+            
+            
+            
+                # print(Thetavec[condi2])
+            # print(Q11.diagonal())
+                # msmall = m - condi2.sum()
+                
+                
+            # print('condi',condi.sum(),condi2.sum())
+            # print(len(condilist1),len(condilist2))
+                # print(x[m:][condi],x[m:][condi2])
             
             # dz_uaaff = -z_ua * dxx[m:]/(u - u_a) - z_ua
             # dz_ubaff = z_ub * dxx[m:]/(u_b - u) - z_ub
@@ -1282,10 +1381,10 @@ def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass0,Mass
             ## Mu affine step --------------------------------------------------------------
             
             # condi = dxx[m:]/(u_b-x[m:]) > .5
-            condi = (dxx[m:]/(x[m:] - u_a) < -.5)
-            condi2 = (dxx[m:]/(u_b-x[m:]) > .5)
-            condisum = condi.sum() + condi2.sum()
-            print('condi',condisum)
+            # condi = (dxx[m:]/(x[m:] - u_a) < -.5)
+            # condi2 = (dxx[m:]/(u_b-x[m:]) > .5)
+            # condisum = condi.sum() + condi2.sum()
+            # print('condi',condisum)
             
             # dz_uaaff = -z_ua * dxx[m:]/(u - u_a) - z_ua
             # dz_ubaff = z_ub * dxx[m:]/(u_b - u) - z_ub
@@ -1356,7 +1455,7 @@ def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass0,Mass
         test1 = xinf #/xinf0
         test2 = sinf #/sinf0
         
-        if (test1 < tol) and (test2 < tol) and (abs(mu) < tol) and (iter > 12):
+        if (test1 < tol) and (test2 < tol) and (abs(mu) < tol) and (iter > 10):
             print('optimal solution found')
             break
         elif not test1 < 1e+10 or not test2 < 1e+10:
@@ -1392,6 +1491,10 @@ def IPM_SQPt(dim_x,nt,dt,f_hat_0,y_hat_0,u_a,u_b,V,y_func,v_func,beta,Mass0,Mass
     print(f'primal feasibility: {xinf:8.2e}')
     print(f'dual feasibility: {sinf:8.2e}')
     print(f'complementarity: {mu:8.2e}')
+    
+    for old in condilist2:
+        print('condi2 overlap with true bd',np.sum(old),np.sum(old & (x[m:] > u_b*.99)),np.sum(x[m:] > u_b*.99))
+    # print(len(condilist1),len(condilist2))
     # if solver=='ipminres':
     # print(f'avg, last, total inner iter: {int(np.round(np.mean(iter_inner),0))}, {iter_inner[-1]}, {np.sum(iter_inner)}')
 
@@ -1402,7 +1505,7 @@ set_log_level(40)
 beta = float(sys.argv[3])
 c_NL = 1/3
 T = 1.0
-alpha_bd = 1.5 #(np.exp(T)-1)*.5
+alpha_bd = 1.7 #(np.exp(T)-1)*.5
 u_a = -alpha_bd
 u_b = alpha_bd
 Mvec = np.array([int(sys.argv[1])])
@@ -1433,6 +1536,7 @@ for M in Mvec:
     y_func = TrialFunction(V)
     v_func = TestFunction(V)
     bc = DirichletBC(V, 0.0, DomainBoundary())
+    # bc = []
     dummy = inner(Constant(0.0),v_func)*dx
 
     # assemble mass matrix
@@ -1446,7 +1550,7 @@ for M in Mvec:
     Massbc = sp.csr_matrix(matbc.getValuesCSR()[::-1], shape=mat.size)
     
     Massu = Massbc.copy()
-    boundary_dofs = list(bc.get_boundary_values().keys())
+    boundary_dofs = list(DirichletBC(V, 0.0, DomainBoundary()).get_boundary_values().keys())
     Massu.setdiag(np.where(np.isin(np.arange(Massu.shape[0]), boundary_dofs), 0.0, Massu.diagonal()))
     Massu.eliminate_zeros()
     
@@ -1465,8 +1569,29 @@ for M in Mvec:
     # print(n1,n_hold,Nt)
     # assert n_hold >= 0, "ts1 is too late: not enough steps left to reverse fully"
     # y0 = Expression('x[0] > 9 && x[0] < 11 && x[1] > 9 && x[1] < 11 ? 1.2*sqrt(3) : 0', element=V_elt)
+    # y0 = Expression('.1*b*(tanh(x[0]-9) - tanh(x[0]-11))*(tanh(x[1]-9) - tanh(x[1]-11))',b=float(np.sqrt(1/c_NL)), eps=1.0, element=V_elt)
+    # y0 = Expression('.1*sqrt(3)*exp(-(pow(x[0]-10, 2) + pow(x[1]-10, 2))/8)', element=V_elt)
+    # y0 = Expression('sqrt(3)/(1 + exp(sqrt(pow(x[0]-5, 2) + pow(x[1]-5, 2)) - 4))', element=V_elt)
+    # y0 = Expression('sqrt(3)/(1 + exp(sqrt(pow(x[0]-5, 2) + pow(x[1]-5, 2)) - 1.5))', element=V_elt)
+    # y0 = Expression('sqrt(3)*exp(-(pow(x[0]-5, 2) + pow(x[1]-5, 2))/2)', element=V_elt)
+    # y0 = Expression('.1*sqrt(3)*exp(-10*(pow(x[0]-0, 2) + pow(x[1]-0, 2)))', element=V_elt)
+    # y0 = Expression(
+    #     'A*exp(-((x[0]-xc)*(x[0]-xc) + (x[1]-yc)*(x[1]-yc))'
+    #     '/(2.0*sigma*sigma))'
+    #     '*(1.0-x[0]*x[0])*(1.0-x[1]*x[1])',
+    #     element=V_elt,
+    #     A=0.08,
+    #     xc=0.0,
+    #     yc=0.0,
+    #     sigma=0.4
+    # )
+    # y0 = Expression('.5*(1+tanh(x[0])*tanh(x[1]))', element=V_elt)
+    # p = plot(interpolate(y0,V))
+    # plt.colorbar(p)
+    # plt.show()
+    # y0 = Expression('x[0] > -0.1 && x[0] < 0.1 && x[1] > -0.1 && x[1] < 0.1 ? 1.2*sqrt(3) : 0', element=V_elt)
     # y0 = Expression('sin(pi/8*x[0])*sin(pi/8*x[1])', element=V_elt,T=float(T),t=float(tvec[0]))
-    y0 = Expression('(2/(pi*pi)*exp(T)-2/(2+pi*pi)*exp(t))*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=float(T),t=float(tvec[0]))
+    y0 = Expression('.5*cos(pi/2*x[0])*cos(pi/2*x[1])', element=V_elt,T=float(T),t=float(tvec[0]))
 
     yhatold = y0
     ynats = []
@@ -1479,14 +1604,16 @@ for M in Mvec:
 
     for j in range(1,Nt+1):
         fhat = Constant(0.0)
+        # fhat = 
         ynat = Function(V)
-        if tvec[j] < ts1:
-            solve(Dt*inner(grad(y_func), grad(v_func))*dx + y_func*v_func*dx == Dt*(-d(yhatold,c_NL)+fhat)*v_func*dx + yhatold*v_func*dx,ynat,bc)
-        else:
-            # ynat = Expression('(2/(pi*pi)*exp(T)-2/(2+pi*pi)*exp(t))*(4/pi)*sin(pi*x[0])*sin(pi*x[0])*cos(pi/2*x[1])',
-                # element=V_elt, T=float(T), t=float(tvec[0]))
-            ynat = Expression('(2/(pi*pi)*exp(T)-2/(2+pi*pi)*exp(t))*(32/(pi*pi*pi))*((x[0]*x[0]+x[1]*x[1] < 1.0) ? pow(sin(pi*sqrt(x[0]*x[0]+x[1]*x[1])),2) : 0.0)',
-                element=V_elt, T=float(T), t=float(tvec[0]))
+        # if tvec[j] < ts1:
+        solve(Dt*inner(grad(y_func), grad(v_func))*dx + y_func*v_func*dx == Dt*(-d(yhatold,c_NL)+fhat)*v_func*dx + yhatold*v_func*dx,ynat,bc)
+        # else:
+        #     # ynat = Expression('(2/(pi*pi)*exp(T)-2/(2+pi*pi)*exp(t))*(4/pi)*sin(pi*x[0])*sin(pi*x[0])*cos(pi/2*x[1])',
+        #         # element=V_elt, T=float(T), t=float(tvec[0]))
+        #     # ynat = Expression('(2/(pi*pi)*exp(T)-2/(2+pi*pi)*exp(t))*(32/(pi*pi*pi))*((x[0]*x[0]+x[1]*x[1] < 1.0) ? pow(sin(pi*sqrt(x[0]*x[0]+x[1]*x[1])),2) : 0.0)',
+        #         # element=V_elt, T=float(T), t=float(tvec[0]))
+        #     ynat = y0
             # plot(interpolate(ynat,V))
             # plt.show()
             
@@ -1496,34 +1623,34 @@ for M in Mvec:
             fhat += 1/Dt*y0
         
         bs.append(fhat)
-        # ynats.append(ynat.copy())
+        ynats.append(ynat.copy())
         
         # yhatold = ynat
-        y_hat = interpolate(ynat,V)
-        cs.append(y_hat)
-        ipmvec[0,j-1] = y_hat.vector().get_local()
+        # y_hat = interpolate(ynat,V)
+        # cs.append(y_hat)
+        # ipmvec[0,j-1] = y_hat.vector().get_local()
         
     
-    # ymid = ynats[0]
-    # for j in range(Nt):
-    #     y_hat = Function(V)
-    #     k = 10
-    #     t0 = ts1
-    #     t = tvec[j]
-    #     s0 = 1 / (1 + np.exp(-k*(0-t0)))
-    #     s1 = 1 / (1 + np.exp(-k*(tvec[-1]-t0)))
-    #     w = (1 / (1 + np.exp(-k*(t-t0))) - s0) / (s1 - s0)
+    ymid = ynats[0]#Nt//2]
+    for j in range(Nt):
+        y_hat = Function(V)
+        k = 10.0
+        t0 = ts1
+        t = tvec[j]
+        s0 = 1 / (1 + np.exp(-k*(0-t0)))
+        s1 = 1 / (1 + np.exp(-k*(tvec[-1]-t0)))
+        w = (1 / (1 + np.exp(-k*(t-t0))) - s0) / (s1 - s0)
+        y_hat.assign(w*ymid + (1 - w)*ynats[j]) #
+        # y_hat = ynats[j]
+        ipmvec[0,j] = y_hat.vector().get_local()
         
-    #     y_hat.assign(w*ymid + (1 - w)*ynats[j])
-    #     ipmvec[0,j] = y_hat.vector().get_local()
-        
-    #     # yexs.append(ynat)
-    #     cs.append(y_hat)
+        # yexs.append(ynat)
+        cs.append(y_hat)
         
         
         # ipmvec[0,j-1] = ynat.vector().get_local()
-        # if j > 0:
-        #     ipmvec[1,j] = 1/Dt*(ipmvec[0,j] - ipmvec[0,j-1]) + d(ipmvec[0,j], c_NL) + neglap @ ipmvec[0,j]
+        if j > 0:
+            ipmvec[1,j] = 1/Dt*Mmass@(ipmvec[0,j] - ipmvec[0,j-1]) + Mmass@d(ipmvec[0,j], c_NL) + neglap @ ipmvec[0,j]
     ytime_ipm = ipmvec[0].reshape((Nt, dim_x))[:, v2d].reshape((Nt, M, M))
     U = ytime_ipm[:, :, M//2]    # shape: (Nt, M)
 
@@ -1550,39 +1677,39 @@ for M in Mvec:
     # plt.savefig(f'soly{M}.eps')
     plt.show()
     
-    # ytime_ipm = ipmvec[1].reshape((Nt, dim_x))[:, v2d].reshape((Nt, M, M))
-    # U = ytime_ipm[:, :, M//2]    # shape: (Nt, M)
+    ytime_ipm = ipmvec[1].reshape((Nt, dim_x))[:, v2d].reshape((Nt, M, M))
+    U = ytime_ipm[:, :, M//2]    # shape: (Nt, M)
 
-    # fig, ax = plt.subplots(figsize=(7, 4.5))
+    fig, ax = plt.subplots(figsize=(7, 4.5))
 
-    # im = ax.imshow(
-    #     U,
-    #     extent=[x1, x2, 0, T],
-    #     origin="lower",
-    #     aspect="auto",
-    #     cmap="viridis"
-    # )
+    im = ax.imshow(
+        U,
+        extent=[x1, x2, 0, T],
+        origin="lower",
+        aspect="auto",
+        cmap="viridis"
+    )
 
-    # ax.set_xlabel(r"$x_1$", fontsize = 18)
-    # ax.set_ylabel(r"$t$", fontsize = 18)
-    # # plt.xticks([-1,-.5,0,.5,1],fontsize = 16)
-    # plt.yticks(fontsize = 16)
+    ax.set_xlabel(r"$x_1$", fontsize = 18)
+    ax.set_ylabel(r"$t$", fontsize = 18)
+    # plt.xticks([-1,-.5,0,.5,1],fontsize = 16)
+    plt.yticks(fontsize = 16)
 
-    # cbar = fig.colorbar(im, ax=ax)
-    # # cbar.set_label(r"$f(x,y_0,t)$")
-    # cbar.ax.tick_params(labelsize=16)
+    cbar = fig.colorbar(im, ax=ax)
+    # cbar.set_label(r"$f(x,y_0,t)$")
+    cbar.ax.tick_params(labelsize=16)
 
-    # plt.tight_layout()
-    # # plt.savefig(f'soly{M}.eps')
-    # plt.show()
+    plt.tight_layout()
+    # plt.savefig(f'soly{M}.eps')
+    plt.show()
     # ipmvec[1] = np.clip(ipmvec[1],u_a*.9, u_b*.9) ## for negative u_a
     ipmvec[1] = np.ones((Nt,dim_x))*1e-2
     xguess = ipmvec.flatten()
     # break
 
     x,adj,s,pinf,dinf,mu,ipm_iters,iter_inner = IPM_SQPt(dim_x,Nt,Dt,bs,cs,u_a,u_b,V,y_func,v_func,beta,Mmass,Massbc,Massu,bc,c_NL,x0=None,solver=sys.argv[2],tol_new=.9,
-                                                         alphatype=None,tol=1e-5,restart=30,fix_tol=1e-6,maxiter=50,maxinner=2000,vcycl=3)
-    # print(np.max(x[Nt*dim_x:]),np.min(x[Nt*dim_x:]))
+                                                         alphatype=None,tol=1e-5,restart=30,fix_tol=1e-6,maxiter=20,maxinner=2000,vcycl=3)
+    # print(np.max(x[Nt*dim_x:]),np.min(x[Nt*dim_x:]
     print('total inner its:',sum(iter_inner))
     print('avg inner its:',np.mean(iter_inner))
     print('norm of solution',np.linalg.norm(x))
