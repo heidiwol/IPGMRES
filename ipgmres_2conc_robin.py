@@ -1687,13 +1687,13 @@ set_log_level(40)
 beta = 1e-5
 T = 1.0
 # alpha_bd = .7#(np.exp(T)-1)*.5
-alpha_bd = 25.0    # bound on c
+alpha_bd = 30.0    # bound on c
 u_a = -alpha_bd
 u_b = alpha_bd
 Mvec = np.array([sys.argv[1]],dtype=int)
 errors = np.zeros((4,Mvec.shape[0]))
 
-gamma1 = 5.0 # nonlinear coefficient for u,v
+gamma1 = 1.0 # nonlinear coefficient for u,v
 gamma2 = gamma1
 eps = 1.0 # Robin coefficient for v
 # delta = 0.1     # perturbation amplitude in u0
@@ -1811,7 +1811,7 @@ for i,M in enumerate(Mvec):
 
     
     u0 = Constant(0.0)
-    v0 = Expression('3.0*cos(k*(x[0]-0.5))*sin(pi*x[1])', element=V1_elt, k=1.3065)
+    v0 = Expression('3.0*cos(k*(x[0]-0.5))*cos(k*(x[1]-0.5))', element=V1_elt, k=1.3065)
     # plot(u0,mesh=mesh)
     # plot(v0,mesh=mesh)
     # plt.show()
@@ -1820,9 +1820,9 @@ for i,M in enumerate(Mvec):
     ctrlvec = np.zeros((Nt,dimu))
     xx_vec = coordinates[:,0]
     yy_vec = coordinates[:,1]
-    boundary_dofsshort = DirichletBC(V0, Constant(0.0), "near(x[0],0) || near(x[0],1)").get_boundary_values() 
-    boundary_dofsshort = np.array(list(boundary_dofsshort.keys()), dtype=int)
-    bdy = d2v[boundary_dofsshort]
+    # boundary_dofsshort = DirichletBC(V0, Constant(0.0), "near(x[0],0) || near(x[0],1)").get_boundary_values() 
+    # boundary_dofsshort = np.array(list(boundary_dofsshort.keys()), dtype=int)
+    # bdy = d2v[boundary_dofsshort]
     udofs = dof_to_vertex_map(W)[u_dofs]
     vdofs = dof_to_vertex_map(W)[v_dofs]
 
@@ -1897,7 +1897,7 @@ for i,M in enumerate(Mvec):
         # yhat1 = v0
         # yhat2 = Constant(0.0)
         # yhat1 = Expression('0.8*cosh(kappa*(x[0]-0.5))*exp(-pow((x[1]-(0.5+0.25*sin(2*pi*t/T)))/0.2,2))*sin(pi*x[1])', element=V0_elt, kappa=float(np.sqrt(np.pi**2+1)), T=float(T), t=float(tvec[j]))
-        expr = '0.4*(pow(1-x[0],2)*exp((beta+2)*x[0])*exp(-pow((x[1]-(0.5+0.25*sin(2*pi*t/T)))/0.2,2))*pow(sin(pi*x[1]),2)+pow(x[0],2)*exp((-beta-2)*(x[0]-1))*exp(-pow((x[1]-(0.5-0.25*sin(2*pi*t/T)))/0.2,2))*pow(sin(pi*x[1]),2)) + 0.4*(pow(1-x[1],2)*exp((beta+2)*x[1])*exp(-pow((x[0]-(0.5+0.25*sin(2*pi*t/T)))/0.2,2))*pow(sin(pi*x[0]),2)+pow(x[1],2)*exp((-beta-2)*(x[1]-1))*exp(-pow((x[0]-(0.5-0.25*sin(2*pi*t/T)))/0.2,2))*pow(sin(pi*x[0]),2))'
+        expr = '0.8*(pow(1-x[0],2)*exp((beta+2)*x[0])*exp(-pow((x[1]-(0.5+0.25*sin(2*pi*t/T)))/0.2,2))*pow(sin(pi*x[1]),2)+pow(x[0],2)*exp((-beta-2)*(x[0]-1))*exp(-pow((x[1]-(0.5-0.25*sin(2*pi*t/T)))/0.2,2))*pow(sin(pi*x[1]),2)) + 0.8*(pow(1-x[1],2)*exp((beta+2)*x[1])*exp(-pow((x[0]-(0.5+0.25*sin(2*pi*t/T)))/0.2,2))*pow(sin(pi*x[0]),2)+pow(x[1],2)*exp((-beta-2)*(x[1]-1))*exp(-pow((x[0]-(0.5-0.25*sin(2*pi*t/T)))/0.2,2))*pow(sin(pi*x[0]),2))'
         # expr = expr + '0.4*(pow(1-x[1],2)*exp((beta+2)*x[1])*exp(-pow((x[0]-(0.5+0.25*sin(2*pi*t/T)))/0.2,2))*pow(sin(pi*x[0]),2)+pow(x[1],2)*exp((-beta-2)*(x[1]-1))*exp(-pow((x[0]-(0.5-0.25*sin(2*pi*t/T)))/0.2,2))*pow(sin(pi*x[0]),2))'
         # '0.8*(pow(1-x[0],2)*exp((beta+2)*x[0])*exp(-pow((x[1]-(0.5+0.25*sin(2*pi*t/T)))/0.2,2))*sin(pi*x[1])+pow(x[0],2)*exp((-beta-2)*(x[0]-1))*exp(-pow((x[1]-(0.5-0.25*sin(2*pi*t/T)))/0.2,2))*sin(pi*x[1]))'
         yhat1 = Expression(expr, element=V0_elt, beta=eps, T=float(T), t=float(tvec[j]))
@@ -1972,8 +1972,8 @@ for i,M in enumerate(Mvec):
     print('avg inner its:',np.mean(iter_inner))
     print('norm of solution',np.linalg.norm(x))
     
-    np.save(f'2concx_M{M}.npy',x)
-    np.save(f'2concadj_M{M}.npy',adj)
+    # np.save(f'2concx_M{M}.npy',x)
+    # np.save(f'2concadj_M{M}.npy',adj)
 
 Nt_ = Nt
 U = np.zeros((Nt_, M, M)); V = np.zeros((Nt_, M, M)); P = np.zeros((Nt_, M, M)); Q = np.zeros((Nt_, M, M))

@@ -1941,8 +1941,8 @@ for i,M in enumerate(Mvec):
     print('avg inner its:',np.mean(iter_inner))
     print('norm of solution',np.linalg.norm(x))
     
-    np.save(f'2concx_M{M}.npy',x)
-    np.save(f'2concadj_M{M}.npy',adj)
+    # np.save(f'2concx_M{M}.npy',x)
+    # np.save(f'2concadj_M{M}.npy',adj)
 
 Nt_ = Nt
 U = np.zeros((Nt_, M, M)); V = np.zeros((Nt_, M, M)); P = np.zeros((Nt_, M, M)); Q = np.zeros((Nt_, M, M))
